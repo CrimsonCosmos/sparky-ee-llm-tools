@@ -10,9 +10,16 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--n", type=int, default=128); ap.add_argument("--cores", type=int, default=4); ap.add_argument("--clock-mhz", type=float, default=1000.0)
 ap.add_argument("--mem-gb", type=float, default=32.0); ap.add_argument("--link", type=int, default=64, help="link bytes per core cycle"); ap.add_argument("--batch", type=int, default=64)
 ap.add_argument("--ctx", type=int, default=1024); ap.add_argument("--reduce", choices=["allreduce", "gather"], default="allreduce")
+ap.add_argument("--link-latency", type=int, default=None, help="one-way link latency in core cycles: selects the flow-controlled ring law (v16)"); ap.add_argument("--link-rate", default="1/1", help="v16: beats per core cycle, bn/bd"); ap.add_argument("--link-credit", type=int, default=None, help="v16: receive buffer in beats (default: the bandwidth-delay product)")
 a = ap.parse_args()
 chip = scaleout.Chip(n=a.n, cores=a.cores, clock_hz=a.clock_mhz * 1e6, mem_bytes=a.mem_gb * 1e9)
-link = scaleout.Link(bytes_per_cycle=a.link, reduce=a.reduce)
+bn, bd = (int(v) for v in a.link_rate.split("/"))
+credit = None
+if a.link_latency is not None:
+    from tpu import perf
+    credit = a.link_credit if a.link_credit is not None else perf.ring_fc_full_rate_credit(a.link_latency, bn, bd)
+link = scaleout.Link(bytes_per_cycle=a.link, reduce=a.reduce) if a.link_latency is None else scaleout.Link(bytes_per_cycle=a.link, reduce=a.reduce, latency=a.link_latency, rate=(bn, bd), credit_beats=credit)
+print("link model: " + ("ideal (v13 law: no latency, one beat per cycle)" if a.link_latency is None else f"flow-controlled v16 law: ASSUMED latency {a.link_latency} cycles, {bn}/{bd} beats per cycle, {credit} beats of receive buffer per link"))
 print(f"ASSUMED inputs: chip = {a.cores} arrays of {a.n}x{a.n} at {a.clock_mhz:g} MHz ({2 * a.n * a.n * a.cores * chip.clock_hz / 1e12:.1f} TOPS peak, weight port {a.n * a.cores * chip.clock_hz / 1e9:.0f} GB/s), "
       f"{a.mem_gb:g} GB per chip, link {a.link} B/cycle ({a.link * chip.clock_hz / 1e9:.0f} GB/s per direction), collective = ring {a.reduce}; decode batch {a.batch}, context {a.ctx}; int8 weights and KV.\n")
 

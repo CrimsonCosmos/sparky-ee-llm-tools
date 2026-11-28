@@ -26,6 +26,9 @@ class Chip:
 class Link:
     bytes_per_cycle: int = 16   # inter-chip link width per core cycle (input)
     hop_cycles: int = 0         # extra per-collective fixed latency (input; the RTL ring has 1 cycle per hop built into ring_allgather_cycles)
+    latency: int | None = None  # one-way link latency in core cycles. None = the ideal link of v13. A number selects the flow-controlled v16 ring law (all-reduce only) with the three inputs below
+    rate: tuple[int, int] = (1, 1)   # v16: beats of bytes_per_cycle bytes per core cycle (bn, bd)
+    credit_beats: int = 64      # v16: receive buffer per link in beats
     reduce: str = "allreduce"   # "allreduce" (ring reduce-scatter + all-gather with fp32 adders, hardware/tpu/v12_ring_allreduce.v) or "gather" (ring all-gather of the partials, no adders)
 
 
@@ -56,6 +59,13 @@ def lm_head_cycles(chip: Chip, model: dict, tp: int, rows: int) -> int:
 
 
 def collective_cycles(link: Link, tp: int, rows: int, hidden: int) -> int:
+    if link.latency is not None:
+        if link.reduce != "allreduce":
+            raise ValueError("the flow-controlled link law exists for the ring all-reduce only")
+        if tp <= 1:
+            return link.hop_cycles * 0
+        nbc = -(-(-(-rows * hidden * 4 // link.bytes_per_cycle)) // tp)
+        return perf.ring_allreduce_fc_cycles(tp, nbc, link.rate[0], link.rate[1], link.latency, link.credit_beats) + link.hop_cycles
     f = perf.ring_allreduce_cycles if link.reduce == "allreduce" else perf.ring_allgather_cycles
     return f(tp, rows * hidden * 4, link.bytes_per_cycle) + (link.hop_cycles if tp > 1 else 0)
 

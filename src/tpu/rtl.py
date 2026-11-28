@@ -238,3 +238,34 @@ def ring_allreduce(exe: Path, vectors: list[np.ndarray], w: int):
     res = [np.frombuffer(p.stdout.read(4 * n), np.float32).copy() for _ in range(c)]
     p.stdin.write(np.array([-1, 0, 0, 0, 0, 0, 0, 0], np.int32).tobytes()); p.stdin.flush(); p.wait(timeout=30)
     return res, cyc
+
+
+def build_ring_fc(c: int, w: int, nbc_max: int, fifo_log2: int, workdir: Path) -> Path:
+    """Compile the flow-controlled ring all-reduce (hardware/tpu/v16_ring_flow.v + v13_fp32_add_p.v, harness_ring_fc.cpp)."""
+    vl = toolchain.which("verilator")
+    if not vl:
+        raise RuntimeError("NOT RUN: verilator not available")
+    workdir.mkdir(parents=True, exist_ok=True)
+    nl = max(1, (nbc_max - 1).bit_length())
+    cmd = [vl, "--cc", "--exe", "--build", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--public-flat-rw", "--top-module", "tpu_ring_fc", f"-GC={c}", f"-GW={w}", f"-GNBCL2={nl}", f"-GFL2={fifo_log2}", "-O3",
+           "-CFLAGS", f"-DCC={c} -DWW={w} -DNBCMAX={1 << nl} -O2", "--Mdir", str(workdir / "fcobj"), "-o", "harness_ring_fc",
+           str(HW / "v16_ring_flow.v"), str(HW / "v13_fp32_add_p.v"), str(HW / "tb" / "harness_ring_fc.cpp")]
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=workdir, env=toolchain.env())
+    if r.returncode:
+        raise RuntimeError("verilator flow-controlled ring build failed:\n" + (r.stderr + r.stdout)[-3000:])
+    return workdir / "fcobj" / "harness_ring_fc"
+
+
+def ring_allreduce_fc(exe: Path, vectors: list[np.ndarray], w: int, links: list[tuple[int, int, int]], credit_limit: int):
+    """All-reduce on the flow-controlled ring; links[k] = (bn, bd, latency) of the link from chip k to chip k+1. Returns (results, cycles, fifo_overflowed, stuck)."""
+    c = len(vectors)
+    nbc = len(vectors[0]) // (c * (w // 4))
+    assert len(links) == c
+    p = subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    p.stdin.write(np.array([nbc, credit_limit, 0, 0, 0, 0, 0, 0], np.int32).tobytes() + np.array(links, np.int32).tobytes() + b"".join(np.ascontiguousarray(v, np.float32).tobytes() for v in vectors))
+    p.stdin.flush()
+    cyc = int(np.frombuffer(p.stdout.read(8), np.int64)[0])
+    ovf, stuck = (int(v) for v in np.frombuffer(p.stdout.read(8), np.int32))
+    res = [np.frombuffer(p.stdout.read(4 * len(vectors[0])), np.float32).copy() for _ in range(c)]
+    p.stdin.write(np.array([-1, 0, 0, 0, 0, 0, 0, 0], np.int32).tobytes()); p.stdin.flush(); p.wait(timeout=30)
+    return res, cyc, bool(ovf), bool(stuck)

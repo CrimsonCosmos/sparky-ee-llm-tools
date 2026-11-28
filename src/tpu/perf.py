@@ -6,6 +6,7 @@ GEMM of M rows over K x N weights on an NA x NA array:
     cycles = (T-1) * P + M + L + lat + (LAT + 3 + bubble) + (1 if lat == 0 and bn >= bd else 0),  LAT = array latency (2*NA - 1 for v3, 2*NA for v4/v5).
 M larger than the activation-buffer depth `mmax` is chunked (weights re-streamed per chunk)."""
 from __future__ import annotations
+import functools
 import math
 from dataclasses import dataclass
 
@@ -144,3 +145,44 @@ def ring_allreduce_cycles(chips: int, nbytes: int, link_bytes_per_cycle: int, ve
     nbc = -(-beats // chips)
     step = nbc + (6 if version == "v13" else 1)      # v13: receive capture + 4-stage float adder + write-back; v12: combinational adder
     return 2 * (chips - 1) * step + 1
+
+
+def ring_fc_full_rate_credit(latency: int, bn: int = 1, bd: int = 1) -> int:
+    """Receive-buffer beats needed to keep a v16 link busy: the credit round trip (2 latency + 4 cycles) times the rate (the bandwidth-delay product)."""
+    return -(-(2 * latency + 4) * bn // bd)
+
+
+@functools.lru_cache(maxsize=4096)
+def ring_allreduce_fc_cycles(chips: int, nbc: int, bn: int = 1, bd: int = 1, latency: int = 0, credit: int = 64) -> int:
+    """Cycles of the flow-controlled ring all-reduce (v16, hardware/tpu/v16_ring_flow.v) with IDENTICAL links: chunks of nbc beats, link rate bn/bd beats per core cycle (bn <= bd), one-way latency
+    in core cycles, `credit` beats of receive buffer. By symmetry every node follows one timeline; for beat i (counted over all 2(C-1) steps), S = first cycle of its step:
+        send_i = max(S, port ready, pop_(i-credit) + 2 + latency)        (the credit comes back over the link)
+        pop_i  = max(send_i + 2 + latency, pop_(i-1) + 1, S)             (register, link, FIFO write)
+        step ends at max(pop_last + 5, send_last)                        (4-stage adder + write-back)
+    Exact against the RTL (tests/test_tpu_ring_flow.py). With credit >= the round trip (about 2 latency + 4 cycles, times the rate) the link runs at full rate and a step takes
+    nbc/rate + latency + 7 cycles; below that, throughput falls to `credit` beats per round trip."""
+    if chips <= 1:
+        return 0
+    if bn > bd:
+        raise ValueError("the link model delivers at most one beat per core cycle (bn <= bd)")
+    pops: list[int] = []
+    acc, t_prev, start, end = bd - 1, None, 1, 0
+    for _step in range(2 * (chips - 1)):
+        pop = -1
+        for b in range(nbc):
+            i = len(pops)
+            t = start
+            if i >= credit:
+                t = max(t, pops[i - credit] + 2 + latency)
+            if t_prev is not None:
+                # port: after a send the accumulator holds the remainder `acc`; k idle cycles later it holds min(acc + k bn, bd - 1)
+                need = max(0, -(-(bd - bn - acc) // bn))
+                t = max(t, t_prev + 1 + need)
+                acc = min(acc + (t - t_prev - 1) * bn, bd - 1)
+            acc = acc + bn - bd
+            t_prev = t
+            pop = max(t + 2 + latency, (pops[-1] + 1) if pops else 0, start)
+            pops.append(pop)
+        end = max(pop + 5, t_prev)
+        start = end + 1
+    return end + 1
