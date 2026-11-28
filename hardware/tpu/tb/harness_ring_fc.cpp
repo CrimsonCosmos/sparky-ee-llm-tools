@@ -36,6 +36,7 @@ int main() {
     if (fread(lk, 4, 3 * CC, stdin) != 3 * CC) return 2;
     for (int c = 0; c < CC; c++) { setbits(d->link_bn, 16 * c, 16, lk[3 * c]); setbits(d->link_bd, 16 * c, 16, lk[3 * c + 1]); setbits(d->link_lat, 16 * c, 16, lk[3 * c + 2]); }
     d->credit_limit = h[1];
+    d->rs_only = h[2];
     d->rst_n = 0; tick(); tick();                       // a fresh link state for every transfer, with its own parameters already applied
     d->rst_n = 1; tick();
     std::vector<std::vector<uint8_t>> in(CC, std::vector<uint8_t>(beats * WW));

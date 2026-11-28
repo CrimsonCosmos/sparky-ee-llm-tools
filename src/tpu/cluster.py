@@ -50,6 +50,8 @@ class RtlBackend:
     """One chip = one persistent Verilator simulation (single array or tpu_multi); every GEMM is also checked against the numpy reference."""
 
     def __init__(self, sim):
+        if not sim.n:
+            raise ValueError("Sim must be created with its array width n")
         self.sim = sim
         self.mismatches = 0
         self.calls = 0
@@ -65,7 +67,9 @@ class RtlBackend:
         return c
 
     def igemm_groups(self, xq, wq, g):
-        c = self.sim.gemm(xq, np.ascontiguousarray(wq.T), group_tiles=g // TILE)
+        if g % self.sim.n:
+            raise ValueError(f"K-group size {g} is not a multiple of the array width {self.sim.n}")
+        c = self.sim.gemm(xq, np.ascontiguousarray(wq.T), group_tiles=g // self.sim.n)
         self.calls += 1
         self.mismatches += int(not np.array_equal(c, quant.igemm_groups_reference(xq, wq, g)))
         return c

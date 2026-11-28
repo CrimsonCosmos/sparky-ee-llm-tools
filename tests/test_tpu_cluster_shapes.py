@@ -97,3 +97,17 @@ def test_rtl_cluster_exact_with_kv_replication_and_odd_shards(tmp_path):
     ref = run(d, 4, [cluster.RefBackend() for _ in range(4)], reduce="allreduce")
     assert sum(b.mismatches for b in bs) == 0 and sum(b.calls for b in bs) > 100
     assert np.array_equal(got, ref)
+
+
+@pytest.mark.skipif(not toolchain.which("verilator"), reason="NOT RUN: verilator unavailable")
+@pytest.mark.parametrize("n", [8, 16])
+def test_rtl_backend_groups_follow_the_array_width(n, tmp_path):
+    """The RTL backend's K-groups must be given in tiles of the SIMULATED array's width (it once assumed 16)."""
+    be = cluster.RtlBackend(rtl.Sim(rtl.build_harness("v10", n, 16, 16, tmp_path), 16, n=n))
+    rng = np.random.default_rng(n)
+    x = rng.integers(-128, 128, (5, 100), dtype=np.int8); w = rng.integers(-128, 128, (21, 100), dtype=np.int8)
+    try:
+        out = be.igemm_groups(x, w, 32)
+    finally:
+        be.sim.close()
+    assert out.shape == (4, 5, 21) and be.mismatches == 0

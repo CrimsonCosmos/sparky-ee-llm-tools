@@ -72,3 +72,20 @@ def test_full_rate_buffer_rule():
         big = perf.ring_allreduce_fc_cycles(4, 500, 1, 1, lat, 10000)
         assert perf.ring_allreduce_fc_cycles(4, 500, 1, 1, lat, need) == big
         assert perf.ring_allreduce_fc_cycles(4, 500, 1, 1, lat, need - 1) > big
+
+
+@pytest.mark.parametrize("chips", [2, 3, 5, 8])
+def test_reduce_scatter_only_owned_chunk_and_cycles(chips, tmp_path):
+    """rs_only: node k ends with chunk (k+1) mod C fully reduced, bit-equal to the same chunk of the full all-reduce reference, in the cycles the law gives."""
+    exe = rtl.build_ring_fc(chips, W, 64, FL2, tmp_path)
+    rng = np.random.default_rng(900 + chips)
+    for bn, bd, lat, credit in [(1, 1, 0, 32), (1, 3, 9, 6), (3, 4, 17, 32)]:
+        for nbc in (1, 4, 33):
+            vecs = vectors(rng, chips, nbc)
+            res, cyc, ovf, stuck = rtl.ring_allreduce_fc(exe, vecs, W, [(bn, bd, lat)] * chips, credit, rs_only=True)
+            ref = rtl.ring_allreduce_reference(vecs)
+            n = len(vecs[0]) // chips
+            for k in range(chips):
+                j = (k + 1) % chips
+                assert np.array_equal(res[k][j * n:(j + 1) * n].view(np.uint32), ref[j * n:(j + 1) * n].view(np.uint32)), (chips, k, nbc)
+            assert not ovf and not stuck and cyc == perf.ring_allreduce_fc_cycles(chips, nbc, bn, bd, lat, credit, rs_only=True), (chips, bn, bd, lat, credit, nbc, cyc)

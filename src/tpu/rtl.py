@@ -256,13 +256,14 @@ def build_ring_fc(c: int, w: int, nbc_max: int, fifo_log2: int, workdir: Path) -
     return workdir / "fcobj" / "harness_ring_fc"
 
 
-def ring_allreduce_fc(exe: Path, vectors: list[np.ndarray], w: int, links: list[tuple[int, int, int]], credit_limit: int):
-    """All-reduce on the flow-controlled ring; links[k] = (bn, bd, latency) of the link from chip k to chip k+1. Returns (results, cycles, fifo_overflowed, stuck)."""
+def ring_allreduce_fc(exe: Path, vectors: list[np.ndarray], w: int, links: list[tuple[int, int, int]], credit_limit: int, rs_only: bool = False):
+    """All-reduce on the flow-controlled ring; links[k] = (bn, bd, latency) of the link from chip k to chip k+1. Returns (results, cycles, fifo_overflowed, stuck). With rs_only the ring stops
+    after the reduce-scatter: only chunk (k+1) mod C of results[k] is meaningful."""
     c = len(vectors)
     nbc = len(vectors[0]) // (c * (w // 4))
     assert len(links) == c
     p = subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    p.stdin.write(np.array([nbc, credit_limit, 0, 0, 0, 0, 0, 0], np.int32).tobytes() + np.array(links, np.int32).tobytes() + b"".join(np.ascontiguousarray(v, np.float32).tobytes() for v in vectors))
+    p.stdin.write(np.array([nbc, credit_limit, int(rs_only), 0, 0, 0, 0, 0], np.int32).tobytes() + np.array(links, np.int32).tobytes() + b"".join(np.ascontiguousarray(v, np.float32).tobytes() for v in vectors))
     p.stdin.flush()
     cyc = int(np.frombuffer(p.stdout.read(8), np.int64)[0])
     ovf, stuck = (int(v) for v in np.frombuffer(p.stdout.read(8), np.int32))

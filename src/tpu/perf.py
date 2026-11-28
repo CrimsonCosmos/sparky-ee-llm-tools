@@ -153,7 +153,7 @@ def ring_fc_full_rate_credit(latency: int, bn: int = 1, bd: int = 1) -> int:
 
 
 @functools.lru_cache(maxsize=4096)
-def ring_allreduce_fc_cycles(chips: int, nbc: int, bn: int = 1, bd: int = 1, latency: int = 0, credit: int = 64) -> int:
+def ring_allreduce_fc_cycles(chips: int, nbc: int, bn: int = 1, bd: int = 1, latency: int = 0, credit: int = 64, rs_only: bool = False) -> int:
     """Cycles of the flow-controlled ring all-reduce (v16, hardware/tpu/v16_ring_flow.v) with IDENTICAL links: chunks of nbc beats, link rate bn/bd beats per core cycle (bn <= bd), one-way latency
     in core cycles, `credit` beats of receive buffer. By symmetry every node follows one timeline; for beat i (counted over all 2(C-1) steps), S = first cycle of its step:
         send_i = max(S, port ready, pop_(i-credit) + 2 + latency)        (the credit comes back over the link)
@@ -167,7 +167,7 @@ def ring_allreduce_fc_cycles(chips: int, nbc: int, bn: int = 1, bd: int = 1, lat
         raise ValueError("the link model delivers at most one beat per core cycle (bn <= bd)")
     pops: list[int] = []
     acc, t_prev, start, end = bd - 1, None, 1, 0
-    for _step in range(2 * (chips - 1)):
+    for _step in range((1 if rs_only else 2) * (chips - 1)):
         pop = -1
         for b in range(nbc):
             i = len(pops)

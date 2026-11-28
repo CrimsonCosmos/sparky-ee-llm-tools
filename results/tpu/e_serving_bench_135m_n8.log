@@ -1,0 +1,30 @@
+Traceback (most recent call last):
+  File "/Users/dylangehl/sparky-ee-llm-tools/tools/tpu_serving.py", line 73, in <module>
+    t0 = time.time(); eng.run_until_idle(); wall = time.time() - t0
+                      ~~~~~~~~~~~~~~~~~~^^
+  File "/Users/dylangehl/sparky-ee-llm-tools/src/tpu/serving.py", line 193, in run_until_idle
+    self.step()
+    ~~~~~~~~~^^
+  File "/Users/dylangehl/sparky-ee-llm-tools/src/tpu/serving.py", line 165, in step
+    self._admit()
+    ~~~~~~~~~~~^^
+  File "/Users/dylangehl/sparky-ee-llm-tools/src/tpu/serving.py", line 141, in _admit
+    logits = self.model.forward(req.prompt_ids, seq, 0)
+  File "/Users/dylangehl/sparky-ee-llm-tools/src/tpu/llm.py", line 184, in forward
+    q, k, v = self.linear_multi(h, [p + "self_attn.q_proj.weight", p + "self_attn.k_proj.weight", p + "self_attn.v_proj.weight"])
+              ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/dylangehl/sparky-ee-llm-tools/src/tpu/quant.py", line 111, in linear_multi
+    y = self._gemm_scaled(x, key[0], wq, sw, grouped)
+  File "/Users/dylangehl/sparky-ee-llm-tools/src/tpu/quant.py", line 86, in _gemm_scaled
+    return np.einsum("gmn,mg,ng->mn", parts, sx, sw, optimize=True).astype(np.float32)
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/dylangehl/sparky-ee-llm-tools/.venv/lib/python3.13/site-packages/numpy/_core/einsumfunc.py", line 1434, in einsum
+    operands, contraction_list = einsum_path(*operands, optimize=optimize,
+                                 ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                             einsum_call=True)
+                                             ^^^^^^^^^^^^^^^^^
+  File "/Users/dylangehl/sparky-ee-llm-tools/.venv/lib/python3.13/site-packages/numpy/_core/einsumfunc.py", line 915, in einsum_path
+    raise ValueError("Size of label '%s' for operand %d (%d) "
+                     "does not match previous terms (%d)."
+                     % (char, tnum, dimension_dict[char], dim))
+ValueError: Size of label 'g' for operand 1 (8) does not match previous terms (4).

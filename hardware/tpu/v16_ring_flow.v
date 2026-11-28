@@ -10,6 +10,7 @@ module tpu_ring_fc_node #(parameter C = 4, parameter RANK = 0, parameter W = 16,
   output wire [W*8-1:0]        rdata,
   input  wire                  start,
   input  wire [15:0]           nbc,
+  input  wire                  rs_only,           // 1: stop after the reduce-scatter; node RANK then holds the fully reduced chunk (RANK+1) mod C in `res`
   output reg                   done,
   input  wire                  rin_valid,
   input  wire [W*8-1:0]        rin_data,
@@ -107,11 +108,12 @@ module tpu_ring_fc_node #(parameter C = 4, parameter RANK = 0, parameter W = 16,
       if (v4) begin                                                             // write-back (reduce-scatter: the sum; all-gather: the raw data, also kept as the result)
         if (cur) buf0[b4[NBCL2-1:0]] <= wdata; else buf1[b4[NBCL2-1:0]] <= wdata;
         if (!p4) res[{c4, b4[NBCL2-1:0]}] <= dd4;
+        else if (rs_only && last_step) res[{c4, b4[NBCL2-1:0]}] <= sumbeat;            // the final partial sum IS the result for this chunk
       end
       if (step_end) begin
         cur <= ~cur; sb <= 0; rb <= 0; rx_done <= 1'b0;
         if (last_step) begin
-          if (phase == 2'd1) begin phase <= 2'd2; step <= 0; cs <= CSAG; cr <= CRAG; end
+          if (phase == 2'd1 && !rs_only) begin phase <= 2'd2; step <= 0; cs <= CSAG; cr <= CRAG; end
           else begin phase <= 2'd0; done <= 1'b1; end
         end else begin step <= step + 1; cs <= cs_dec; cr <= cr_dec; end
       end
@@ -161,6 +163,7 @@ module tpu_ring_fc #(parameter C = 4, parameter W = 16, parameter NBCL2 = 6, par
   output wire [C*W*8-1:0]           rdata,
   input  wire                       start,
   input  wire [15:0]                nbc,
+  input  wire                       rs_only,
   input  wire [C*16-1:0]            link_bn,          // per link k (node k -> node k+1)
   input  wire [C*16-1:0]            link_bd,
   input  wire [C*16-1:0]            link_lat,
@@ -176,7 +179,7 @@ module tpu_ring_fc #(parameter C = 4, parameter W = 16, parameter NBCL2 = 6, par
       localparam PREV = (k + C - 1) % C;
       localparam NEXT = (k + 1) % C;
       tpu_ring_fc_node #(.C(C), .RANK(k), .W(W), .NBCL2(NBCL2), .FL2(FL2)) node (
-        .clk(clk), .rst_n(rst_n), .lwe(lwe[k]), .laddr(laddr), .ldata(ldata), .raddr(raddr), .rdata(rdata[k*W*8 +: W*8]), .start(start), .nbc(nbc), .done(done[k]),
+        .clk(clk), .rst_n(rst_n), .lwe(lwe[k]), .laddr(laddr), .ldata(ldata), .raddr(raddr), .rdata(rdata[k*W*8 +: W*8]), .start(start), .nbc(nbc), .rs_only(rs_only), .done(done[k]),
         .rin_valid(iv[PREV]), .rin_data(id[PREV*W*8 +: W*8]), .credit_out(crd_out[k]), .credit_in(crd_in[k]), .credit_limit(credit_limit), .tx_ready(rdy[k]), .overflow(overflow[k]),
         .rout_valid(ov[k]), .rout_data(od[k*W*8 +: W*8]));
       tpu_link_model #(.W(W)) link (
