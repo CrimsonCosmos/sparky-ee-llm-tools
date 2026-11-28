@@ -4,17 +4,17 @@ import json, sys
 from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from tpu import llm, quant, rtl
+from tpu import config, llm, quant, rtl
 
 import os
-D = os.environ.get("TPU_MODEL_DIR", "/home/user/data/smollm2")     # any Llama-architecture model directory (config.json + safetensors + tokenizer.json)
+D = str(config.model_dir())     # any Llama-architecture model directory (config.json + safetensors + tokenizer.json)
 version, ntok = sys.argv[1], int(sys.argv[2])
 group_cols = int(sys.argv[sys.argv.index('--group-cols') + 1]) if '--group-cols' in sys.argv else 0
 out = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
 tk = llm.tokenizer(D)
-test = np.array(tk.encode(open("/home/user/data/wikitext2/test.txt").read()[:max(60000, ntok * 30)]).ids)[:ntok]
+test = np.array(tk.encode(config.wikitext_text("test")[:max(60000, ntok * 30)]).ids)[:ntok]
 wsm = quant.load_smooth(D, quant.default_alpha(group_cols))
-exe = rtl.build_harness(version, 16, 64, 96, Path(f"/home/user/data/tpu_build/{version}_n16"))
+exe = rtl.build_harness(version, 16, 64, 96, config.build_dir(f"{version}_n16"))
 sim = rtl.Sim(exe, 64, n=16)
 bad = [0, 0]
 

@@ -6,10 +6,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from tpu import llm, quant, rtl
+from tpu import config, llm, quant, rtl
 
 import os
-D = os.environ.get("TPU_MODEL_DIR", "/home/user/data/smollm2")     # any Llama-architecture model directory (config.json + safetensors + tokenizer.json)
+D = str(config.model_dir())     # any Llama-architecture model directory (config.json + safetensors + tokenizer.json)
 ap = argparse.ArgumentParser()
 ap.add_argument("version"); ap.add_argument("--n", type=int, default=16); ap.add_argument("--mmax", type=int, default=64); ap.add_argument("--ktmax", type=int, default=96)
 ap.add_argument("--prefill", type=int, default=32); ap.add_argument("--decode", type=int, default=8)
@@ -18,11 +18,11 @@ a = ap.parse_args()
 bwn, bwd = (int(v) for v in a.bw.split("/"))
 
 tk = llm.tokenizer(D)
-text = open("/home/user/data/wikitext2/test.txt").read()[:20000]
+text = config.wikitext_text("test")[:20000]
 ids = np.array(tk.encode(text).ids)[:a.prefill]
 wsm = quant.load_smooth(D, a.alpha if a.alpha is not None else quant.default_alpha(a.group_cols))
 
-wd = Path(f"/home/user/data/tpu_build/{a.version}_n{a.n}")
+wd = config.build_dir(f"{a.version}_n{a.n}")
 exe = rtl.build_harness(a.version, a.n, a.mmax, a.ktmax, wd) if a.cores == 1 else rtl.build_multi(a.version, a.n, a.mmax, a.ktmax, a.cores, Path(f"{wd}_k{a.cores}"))
 sim = rtl.Sim(exe, a.mmax, (bwn, bwd), a.lat, n=a.n)
 checked = {"gemms": 0, "mismatch": 0}

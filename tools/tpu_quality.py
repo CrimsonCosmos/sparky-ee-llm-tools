@@ -5,14 +5,14 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from tpu import llm, quant
+from tpu import config, llm, quant
 
-D = "/home/user/data/smollm2"
+D = str(config.model_dir())
 n = int(sys.argv[1]) if len(sys.argv) > 1 else 2049
 alphas = [float(a) for a in sys.argv[2:]] or [0.5]
 m, tk = llm.Llama(D), llm.tokenizer(D)
-test = np.array(tk.encode(open("/home/user/data/wikitext2/test.txt").read()[:max(60000, n * 30)]).ids)[:n]
-calib = np.array(tk.encode(open("/home/user/data/wikitext2/validation.txt").read()[:60000]).ids)[:1537]
+test = np.array(tk.encode(config.wikitext_text("test")[:max(60000, n * 30)]).ids)[:n]
+calib = np.array(tk.encode(config.wikitext_text("validation")[:60000]).ids)[:1537]
 pf = llm.perplexity(m, test, 256)
 print(f"test tokens {len(test)}; float32 ppl {pf:.3f}")
 q = quant.QuantLlama(D)

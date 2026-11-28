@@ -4,20 +4,20 @@ import sys
 from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from tpu import llm, quant
+from tpu import config, llm, quant
 
 import os
-D = os.environ.get("TPU_MODEL_DIR", "/home/user/data/smollm2")
+D = str(config.model_dir())
 args = sys.argv[1:]
 group = int(args[args.index('--group') + 1]) if '--group' in args else 0
 if '--group' in args:
     i = args.index('--group'); del args[i:i + 2]
 n = int(args[0]); alphas = [float(a) for a in args[1:]]
 tk = llm.tokenizer(D)
-val_text = open("/home/user/data/wikitext2/validation.txt").read()
+val_text = config.wikitext_text("validation")
 calib = np.array(tk.encode(val_text[:60000]).ids)[:1537]
 held = np.array(tk.encode(val_text[200000:200000 + max(60000, n * 30)]).ids)[:n]          # far from the calibration text
-test = np.array(tk.encode(open("/home/user/data/wikitext2/test.txt").read()[:max(60000, n * 30)]).ids)[:n]
+test = np.array(tk.encode(config.wikitext_text("test")[:max(60000, n * 30)]).ids)[:n]
 base = llm.Llama(D)
 pf_h, pf_t = llm.perplexity(base, held, 256), llm.perplexity(base, test, 256)
 print(f"float32: held-out val {pf_h:.3f}, test {pf_t:.3f} ({len(held)}/{len(test)} tokens)", flush=True)

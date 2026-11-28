@@ -5,10 +5,10 @@ import argparse, json, sys, time
 from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from tpu import llm, quant, rtl
+from tpu import config, llm, quant, rtl
 
 import os
-D = os.environ.get("TPU_MODEL_DIR", "/home/user/data/smollm2")     # any Llama-architecture model directory (config.json + safetensors + tokenizer.json)
+D = str(config.model_dir())     # any Llama-architecture model directory (config.json + safetensors + tokenizer.json)
 ap = argparse.ArgumentParser()
 ap.add_argument("version"); ap.add_argument("--n", type=int, default=16); ap.add_argument("--cores", type=int, default=4); ap.add_argument("--new", type=int, default=24)
 ap.add_argument("--clock-mhz", type=float, default=70.0); ap.add_argument("--out"); ap.add_argument("--group-cols", type=int, default=0); ap.add_argument("prompts", nargs="*")
@@ -16,7 +16,7 @@ a = ap.parse_args()
 prompts = a.prompts or ["The capital of France is", "Photosynthesis is the process by which", "In 1969, the Apollo 11 mission", "A systolic array is"]
 tk = llm.tokenizer(D)
 wsm = quant.load_smooth(D, quant.default_alpha(a.group_cols))
-wd = Path(f"/home/user/data/tpu_build/{a.version}_n{a.n}")
+wd = config.build_dir(f"{a.version}_n{a.n}")
 exe = rtl.build_harness(a.version, a.n, 64, 96, wd) if a.cores == 1 else rtl.build_multi(a.version, a.n, 64, 96, a.cores, Path(f"{wd}_k{a.cores}"))
 sim = rtl.Sim(exe, 64, n=a.n)
 chk = [0, 0]

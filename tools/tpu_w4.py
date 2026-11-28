@@ -4,12 +4,12 @@ import sys
 from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from tpu import llm, quant
+from tpu import config, llm, quant
 
-D = "/home/user/data/smollm2"
+D = str(config.model_dir())
 n = int(sys.argv[1]); groups = [int(g) for g in sys.argv[2:]]
 tk = llm.tokenizer(D)
-test = np.array(tk.encode(open("/home/user/data/wikitext2/test.txt").read()[:max(60000, n * 30)]).ids)[:n]
+test = np.array(tk.encode(config.wikitext_text("test")[:max(60000, n * 30)]).ids)[:n]
 wsm = dict(np.load(Path(D) / "smooth_a0.5.npz"))
 pf = llm.perplexity(llm.Llama(D), test, 256)
 print(f"float32 ppl {pf:.3f} ({len(test)} tokens)")

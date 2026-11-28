@@ -56,7 +56,7 @@ Why the all-reduce matters at scale: with the all-gather instead, TP=8 spends 56
 ```
 PYTHONPATH=src python -m pytest tests/test_tpu_ring.py tests/test_tpu_fp32_add.py tests/test_tpu_scaleout.py
 PYTHONPATH=src python tools/tpu_cluster.py --tp 3 --reduce allreduce --rtl-ring --decode 4                      # 135M on 3 chips
-PYTHONPATH=src TPU_MODEL_DIR=/home/user/data/smollm2_360m python tools/tpu_cluster.py --tp 5 --reduce allreduce --rtl-ring --decode 4
+PYTHONPATH=src TPU_MODEL_DIR=$HOME/.local/share/sparky/tpu/smollm2_360m python tools/tpu_cluster.py --tp 5 --reduce allreduce --rtl-ring --decode 4
 PYTHONPATH=src python tools/tpu_cluster_quality.py 1025 3                                                       # sharded vs unsharded perplexity
 PYTHONPATH=src python tools/tpu_scaleout.py --reduce allreduce [--link 16 --n 128 --cores 4 --clock-mhz 1000 --mem-gb 32 --batch 64 --ctx 1024]
 ```

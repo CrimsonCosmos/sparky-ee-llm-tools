@@ -2,9 +2,9 @@
 from pathlib import Path
 import numpy as np
 import pytest
-from tpu import llm, quant
+from tpu import config, llm, quant
 
-D = Path("/home/user/data/smollm2")
+D = config.model_dir()
 pytestmark = pytest.mark.skipif(not (D / "model.safetensors").exists(), reason="NOT RUN: SmolLM2 weights not downloaded (tools/tpu_fetch_model.py)")
 
 

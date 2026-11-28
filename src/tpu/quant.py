@@ -174,15 +174,15 @@ def default_alpha(group_cols: int = 0) -> float:
     return DEFAULT_ALPHA_GROUPED if group_cols else DEFAULT_ALPHA
 
 
-def load_smooth(model_dir, alpha: float = DEFAULT_ALPHA, calib_text_file: str = "/home/user/data/wikitext2/validation.txt") -> dict:
+def load_smooth(model_dir, alpha: float = DEFAULT_ALPHA, calib_text_file: str | None = None) -> dict:
     """SmoothQuant-folded weight dict for `alpha`, cached next to the model (calibration: first 1537 tokens of the validation split)."""
     from pathlib import Path
-    from . import llm
+    from . import config, llm
     f = Path(model_dir) / f"smooth_a{alpha}.npz"
     if f.exists():
         return dict(np.load(f))
     tk = llm.tokenizer(model_dir)
-    calib = np.array(tk.encode(open(calib_text_file).read()[:60000]).ids)[:1537]
+    calib = np.array(tk.encode(open(calib_text_file or config.wikitext("validation"), encoding="utf-8").read()[:60000]).ids)[:1537]
     w = smooth_weights(llm.Llama(model_dir), calib, alpha)
     np.savez(f, **w)
     return w

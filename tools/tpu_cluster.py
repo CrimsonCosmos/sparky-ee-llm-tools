@@ -6,9 +6,9 @@ import argparse, json, os, sys, time
 from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from tpu import cluster, llm, quant, rtl
+from tpu import config, cluster, llm, quant, rtl
 
-D = os.environ.get("TPU_MODEL_DIR", "/home/user/data/smollm2")
+D = str(config.model_dir())
 ap = argparse.ArgumentParser()
 ap.add_argument("--tp", type=int, required=True); ap.add_argument("--cores", type=int, default=1); ap.add_argument("--prefill", type=int, default=16); ap.add_argument("--decode", type=int, default=4)
 ap.add_argument("--link", type=int, default=16, help="inter-chip link width in bytes per core cycle"); ap.add_argument("--version", default="v10"); ap.add_argument("--reduce", choices=["gather", "allreduce"], default="gather")
@@ -16,11 +16,11 @@ ap.add_argument("--rtl-ring", action="store_true", help="with --reduce allreduce
 a = ap.parse_args()
 
 tk = llm.tokenizer(D)
-prompt = np.array(tk.encode(open("/home/user/data/wikitext2/test.txt").read()[:20000]).ids)[:a.prefill]
+prompt = np.array(tk.encode(config.wikitext_text("test")[:20000]).ids)[:a.prefill]
 wsm = quant.load_smooth(D, quant.default_alpha(160))
 cfg = llm.Config.load(Path(D) / "config.json")
 ktmax = -(-max(cfg.hidden, cfg.inter) // 16) + 8
-wd = Path(f"/home/user/data/tpu_build/{a.version}_n16")
+wd = config.build_dir(f"{a.version}_n16")
 exe = rtl.build_harness(a.version, 16, 64, ktmax, wd) if a.cores == 1 else rtl.build_multi(a.version, 16, 64, ktmax, a.cores, Path(f"{wd}_k{a.cores}"))
 
 
@@ -31,7 +31,7 @@ def rtl_backends(n):
 ring_fn = None
 if a.rtl_ring:
     assert a.reduce == "allreduce"
-    ring_exe = rtl.build_ring_ar(a.tp, 16, 4096, Path(f"/home/user/data/tpu_build/ring_ar_c{a.tp}"))
+    ring_exe = rtl.build_ring_ar(a.tp, 16, 4096, config.build_dir(f"ring_ar_c{a.tp}"))
     ring_fn = lambda vecs: rtl.ring_allreduce(ring_exe, vecs, 16)[0]
 
 t0 = time.time()

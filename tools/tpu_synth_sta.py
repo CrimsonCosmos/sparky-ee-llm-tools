@@ -7,7 +7,10 @@ from silicon import toolchain
 
 version, n, corner, clk = sys.argv[1], int(sys.argv[2]), sys.argv[3], float(sys.argv[4])
 hw = Path(__file__).resolve().parents[1] / "hardware" / "tpu" / version
-lib = next(Path("/home/user/tools/pdk/ciel/sky130/versions").glob(f"*/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__{corner}.lib"))
+root = toolchain.pdk_root()
+lib = next(iter(sorted(root.glob(f"**/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__{corner}.lib"))), None) if root else None
+if lib is None:
+    sys.exit("NOT RUN: sky130A liberty file not found under the configured PDK_ROOT (docs/SILICON_DEPENDENCIES.md)")
 lg = max(1, math.ceil(math.log2(n)))
 d = Path(tempfile.mkdtemp(prefix="tsta_"))
 fpadd = "fpadd" in sys.argv
