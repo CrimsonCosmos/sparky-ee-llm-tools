@@ -1,0 +1,45 @@
+{
+ "model": "smollm2",
+ "alpha": 0.7,
+ "ktmax": 96,
+ "cycle_model_vs_rtl": {
+  "calls": 22338,
+  "calls_not_cycle_exact": 0,
+  "total_rtl_minus_model_cycles": 0
+ },
+ "version": "v15",
+ "cores": 1,
+ "group_cols": 160,
+ "gqa_grouped_attention": true,
+ "N": 16,
+ "mmax": 64,
+ "bw_beats_per_cycle": 1.0,
+ "rows_per_beat": 2,
+ "weight_port_bytes_per_cycle": 32.0,
+ "mem_latency": 0,
+ "prefill_tokens": 16,
+ "decode_tokens": 3,
+ "gemms_checked": 22338,
+ "gemms_mismatching": 0,
+ "batch": 16,
+ "tpu_tokens_equal_numpy_int_reference": true,
+ "greedy_agreement_with_float32": 0.9583333333333334,
+ "prefill": {
+  "cycles": 135249552,
+  "macs": 34568404992,
+  "utilization": 0.9983976287034207,
+  "roofline_cycles": 135032832,
+  "roofline_fraction": 0.9983976287034207
+ },
+ "decode": {
+  "cycles": 18583434,
+  "macs": 4322709504,
+  "utilization": 0.9086363693599364,
+  "cycles_per_token": 580732.3125,
+  "roofline_cycles": 17414784,
+  "roofline_fraction": 0.9371133451438524,
+  "abuf_fill_cycles_not_overlapped": 248832,
+  "roofline_fraction_incl_abuf_fill": 0.9247312033506748
+ },
+ "wall_s": 153.20257592201233
+}

@@ -32,7 +32,7 @@ What the gap is NOT: utilisation. On the workloads run here the design reaches 9
 | tolerance to memory latency | measured | 100-cycle latency costs 0.8 % of decode; 400 cycles ~3 %: command prefetch is not worth building at this scale |
 | 4-bit weights (RTN, per-group scales) to halve weight bytes | **rejected on quality**: +27 % (group 32) to +45 % (group 128) perplexity on this model (1025 tokens, `tools/tpu_w4.py`); would need GPTQ/AWQ-class calibration, not available here |
 | pipelined commands (hide ~2N+4 fill/drain per GEMM) | projection (cycle-model what-if, `tools/tpu_levers.py`) | ~0.05 % at N=16, 1.24-1.3x at N=128 x4 where thousands of tiny attention GEMMs dominate |
-| multi-row weight write per cycle (needs proportionally more memory bandwidth) | projection | 1.12x at N=16 B=16, 1.4-1.67x at N=128 x4 (tile load N cycles caps rows-per-tile utilisation) |
+| multi-row weight write with two shadow banks per PE (v15) | measured | SmolLM2-135M, N=16, 16 sequences: decode **1.00x at equal memory bandwidth**, 1.06x with a 2x-wider weight port (2 rows/beat), 1.07x with 4x (4 rows/beat); prefill unchanged. Below the 1.12x projected earlier. Array area +11 % (second bank, R=1) / +12 % (R=2) / +15 % (R=4), N=8 pre-layout synthesis |
 
 The cycle model (`src/tpu/perf.py`) reproduces the RTL cycle counts exactly for integer beats-per-tile and within max(2 cycles, 1 %) otherwise (`tests/test_tpu_perf.py`), and reproduces the measured full-network decode cycles of the co-simulation to the cycle. The projection rows reuse that model with the lever's assumed behaviour; they are NOT implemented in RTL.
 
@@ -43,12 +43,26 @@ Llama-3-8B-class int8, batch 64, 1024-token context, validated-model schedule: t
 Done and measured (RTL, bit-exact): v2 shadow weights, v3 streaming fetch, v4 registered product, v5 narrow partial sums, v6 zero-bubble hand-over, v7 reset hygiene, v8 multi-array scale-out, v9 K-group partial sums (quality), v10 pipelined accumulator (whole-core timing), GQA grouping, fused projections; two open-weight models run (SmolLM2-135M and -360M). Rejected on evidence: 4-bit RTN weights, activation clipping, MSE weight scales, memory-latency hiding at this scale.
 Scale-out beyond one chip is documented in `docs/TPU_SCALEOUT.md` (measured on 3 and 5 RTL chips, projected beyond).
 Open, in order of expected value:
-1. Multi-row weight write plus matching memory bandwidth. Projected 1.12x at N=16 with 16 sequences, 1.4-1.7x at N=128 x4. The simple version fails the swap-hazard check (the new tile cannot be written ahead of the old tile's swap wavefront), so it needs a third weight register per PE (about +13 % PE area) or a skewed write; not built.
+1. (done: multi-row weight write, section 5. At N=128 x4 the earlier 1.4-1.7x remains a PROJECTION that has not been re-derived with the v15 schedule.)
 2. Pipelined command queue with a double-buffered activation buffer: removes about 3 % of per-command overhead and activation-fill cycles at N=16 (1.2-1.3x only at N=128 with thousands of tiny attention GEMMs). Not built.
 3. SRAM macros for the activation buffer and accumulators (OpenRAM), and the N=16 core through the flow; the flop-based buffers dominate area now (about 8,200 flops at N=8 with tiny buffers).
 4. On-chip requantisation/dequantisation and the vector work (SiLU, RMSNorm, softmax): removes int32 output traffic and host work; not built, host work is not in the cycle counts.
 5. Hold residue of -0.02 ns in the ff corners of the core (flop-to-flop skew chains) and a clean independent re-run of the whole core.
 6. Long-context KV handling (int4 KV, MLA/windowing are model-level and need accuracy validation), sparsity, fp8, calibrated int4 weights (GPTQ/AWQ-class tooling not available here).
+
+## 5. Multi-row weight write (v15, task C1; criteria and hazard analysis: `docs/NEXT_C1_MULTIROW.md`)
+**What:** R weight rows per memory beat, two shadow banks per PE used alternately, and a per-beat rule that a row may be rewritten only after the previous swap has passed it. With one shadow register a wider port gains nothing (the period stays >= N); with two banks the shortest period is max(M, N/R beats, N/2 on average, 2).
+**MEASURED (RTL simulation)** `results/tpu/v15_cosim_135m_b16_r*_bw*.json` (SmolLM2-135M, N=16, 16 sequences, 16-token prefill + 2 decode steps, K-group 160; 22338 GEMMs per run, 0 mismatches; cycle model exact on all 22338 calls of every run):
+| rows/beat | weight port (bytes/cycle) | decode cycles/token | vs R=1 | decode array utilisation |
+|---|---|---|---|---|
+| 1 | 16 | 615 353 | 1.00x | 85.8 % |
+| 2 | 16 (equal bandwidth) | 614 805 | 1.001x | 85.8 % |
+| 2 | 32 | 580 732 | 1.060x | 90.9 % |
+| 4 | 16 (equal bandwidth) | 614 805 | 1.001x | 85.8 % |
+| 4 | 64 | 576 382 | 1.068x | 91.5 % |
+**Reading:** the gain exists only where a tile has fewer than N rows (attention GEMMs here), and it is bought entirely with bandwidth. Doubling or quadrupling the weight port for 6-7 % of decode is a poor trade at N=16; whether it pays at N=128 was not measured.
+**Cost** (`results/tpu/v15_synth_area_n8.json`, Yosys synthesis only, no layout): array area v10 283 766 um^2; v15 R=1 +11.3 %, R=2 +12.1 %, R=4 +15.3 %. Timing of v15 was NOT run through the flow.
+**What went wrong on the way:** the first write rule was wrong (random tests failed for every R > 1), and with R = N (a tile in one beat) single-row commands exposed an accumulator read-modify-write hazard that the single-bank schedule had hidden. Both are kept as tests; `test_without_the_write_rule_results_are_wrong` shows the rule is necessary.
 
 ## Sources
 - [TPU v5e specifications (Google Cloud)](https://docs.cloud.google.com/tpu/docs/v5e): 393 TOPS int8, 197 TFLOPs bf16, 16 GB HBM; bandwidth 819 GB/s on one Google page and 800 GB/s on another.
