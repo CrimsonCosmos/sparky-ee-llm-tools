@@ -70,15 +70,19 @@ def gemm(sim: Path, workdir: Path, x: np.ndarray, w: np.ndarray, n: int, mmax: i
     return c[:, :nn], int(cyc.group(1))
 
 
-def build_harness(version: str, n: int, mmax: int, ktmax: int, workdir: Path) -> Path:
+def build_harness(version: str, n: int, mmax: int, ktmax: int, workdir: Path, rows_per_beat: int = 1, hazard_check: bool = True) -> Path:
     """Compile the persistent C++ harness (hardware/tpu/tb/harness.cpp) around hardware/tpu/<version>/tpu_core; returns the executable."""
+    if rows_per_beat != 1 and int(version[1:]) < 15:
+        raise ValueError("rows_per_beat > 1 needs the v15+ core")
+    if n % rows_per_beat:
+        raise ValueError("rows_per_beat must divide n")
     vl = toolchain.which("verilator")
     if not vl:
         raise RuntimeError("NOT RUN: verilator not available")
     workdir.mkdir(parents=True, exist_ok=True)
     srcs = [str(p) for p in sorted((HW / version).glob("*.v"))]
-    cmd = [vl, "--cc", "--exe", "--build", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--top-module", "tpu_core", f"-GN={n}", f"-GMMAX={mmax}", f"-GKTMAX={ktmax}", "-O3",
-           "-CFLAGS", f"-DNN={n} -DMMAXV={mmax} -DKTMAXV={ktmax} -DROWREV={0 if version != 'v1' else 1} -DHAS_RREADY={1 if version not in ('v1', 'v2') else 0} -DHAS_GROUP={1 if int(version[1:]) >= 9 else 0} -DHAS_COUNTS={1 if int(version[1:]) >= 10 else 0} -O2", "--Mdir", str(workdir / "hobj"), "-o", "harness", *srcs, str(HW / "tb" / "harness.cpp")]
+    cmd = [vl, "--cc", "--exe", "--build", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--top-module", "tpu_core", f"-GN={n}", f"-GMMAX={mmax}", f"-GKTMAX={ktmax}", *([f"-GR={rows_per_beat}", f"-GHAZARD_CHECK={int(hazard_check)}"] if int(version[1:]) >= 15 else []), "-O3",
+           "-CFLAGS", f"-DRR={rows_per_beat} -DNN={n} -DMMAXV={mmax} -DKTMAXV={ktmax} -DROWREV={0 if version != 'v1' else 1} -DHAS_RREADY={1 if version not in ('v1', 'v2') else 0} -DHAS_GROUP={1 if int(version[1:]) >= 9 else 0} -DHAS_COUNTS={1 if int(version[1:]) >= 10 else 0} -O2", "--Mdir", str(workdir / "hobj"), "-o", "harness", *srcs, str(HW / "tb" / "harness.cpp")]
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=workdir, env=toolchain.env())
     if r.returncode:
         raise RuntimeError("verilator harness build failed:\n" + (r.stderr + r.stdout)[-3000:])

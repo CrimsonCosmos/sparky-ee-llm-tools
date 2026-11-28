@@ -13,6 +13,7 @@ D = str(config.model_dir())     # any Llama-architecture model directory (config
 ap = argparse.ArgumentParser()
 ap.add_argument("version"); ap.add_argument("--n", type=int, default=16); ap.add_argument("--mmax", type=int, default=64); ap.add_argument("--ktmax", type=int, default=96)
 ap.add_argument("--prefill", type=int, default=32); ap.add_argument("--decode", type=int, default=8)
+ap.add_argument("--rows-per-beat", type=int, default=1, help="v15+: weight rows per memory beat; --bw then counts beats of rows_per_beat*N bytes")
 ap.add_argument("--batch", type=int, default=1, help="decode B sequences together (M=B on every weight GEMM)"); ap.add_argument("--cores", type=int, default=1, help="K parallel arrays (v8 tpu_multi), each with its own weight port"); ap.add_argument("--group-cols", type=int, default=0, help="K-group quantisation: columns per group (multiple of N; v9 core)"); ap.add_argument("--gqa", action="store_true", help="GQA-grouped attention GEMMs"); ap.add_argument("--bw", default="1/1"); ap.add_argument("--lat", type=int, default=0); ap.add_argument("--out"); ap.add_argument("--alpha", type=float, default=None)
 a = ap.parse_args()
 bwn, bwd = (int(v) for v in a.bw.split("/"))
@@ -23,7 +24,7 @@ ids = np.array(tk.encode(text).ids)[:a.prefill]
 wsm = quant.load_smooth(D, a.alpha if a.alpha is not None else quant.default_alpha(a.group_cols))
 
 wd = config.build_dir(f"{a.version}_n{a.n}")
-exe = rtl.build_harness(a.version, a.n, a.mmax, a.ktmax, wd) if a.cores == 1 else rtl.build_multi(a.version, a.n, a.mmax, a.ktmax, a.cores, Path(f"{wd}_k{a.cores}"))
+exe = rtl.build_harness(a.version, a.n, a.mmax, a.ktmax, Path(f"{wd}_r{a.rows_per_beat}") if a.rows_per_beat > 1 else wd, rows_per_beat=a.rows_per_beat) if a.cores == 1 else rtl.build_multi(a.version, a.n, a.mmax, a.ktmax, a.cores, Path(f"{wd}_k{a.cores}"))
 sim = rtl.Sim(exe, a.mmax, (bwn, bwd), a.lat, n=a.n)
 checked = {"gemms": 0, "mismatch": 0}
 
@@ -88,19 +89,19 @@ macs_per_cycle = a.n * a.n * a.cores
 
 def roofline(calls):
     """Ideal cycles for these GEMM calls: per call max(compute-bound, memory-bound) with UNPADDED operands (weights streamed once per call at N bytes x bw per cycle)."""
-    return sum(max(-(-m * k * n // macs_per_cycle), -(-k * n // int(a.n * a.cores * bwn / bwd))) for m, k, n, _ in calls)
+    return sum(max(-(-m * k * n // macs_per_cycle), -(-k * n // int(a.n * a.rows_per_beat * a.cores * bwn / bwd))) for m, k, n, _ in calls)
 
 
 pre_roof = roofline(sim.calls[:pre_calls]); dec_roof = roofline(sim.calls[pre_calls:])
 # the closed-form cycle model against the RTL, call by call (it covers single-array v6+ cores; the model's bubble is 0 there)
 model_check = None
 if a.cores == 1 and int(a.version[1:]) >= 6:
-    core = perf.core_for(a.version, n=a.n, mmax=a.mmax, bn=bwn, bd=bwd, lat=a.lat)
+    core = perf.core_for(a.version, n=a.n, mmax=a.mmax, bn=bwn, bd=bwd, lat=a.lat, rows_per_beat=a.rows_per_beat)
     diffs = [cyc - perf.gemm_cycles(core, m, k, n) for m, k, n, cyc in sim.calls]
     model_check = {"calls": len(diffs), "calls_not_cycle_exact": sum(d != 0 for d in diffs), "total_rtl_minus_model_cycles": sum(diffs)}
 res = {
     "model": Path(D).name, "alpha": a.alpha if a.alpha is not None else quant.default_alpha(a.group_cols), "ktmax": a.ktmax, "cycle_model_vs_rtl": model_check,
-    "version": a.version, "cores": a.cores, "group_cols": a.group_cols, "gqa_grouped_attention": a.gqa, "N": a.n, "mmax": a.mmax, "bw_beats_per_cycle": bwn / bwd, "mem_latency": a.lat, "prefill_tokens": len(ids), "decode_tokens": a.decode,
+    "version": a.version, "cores": a.cores, "group_cols": a.group_cols, "gqa_grouped_attention": a.gqa, "N": a.n, "mmax": a.mmax, "bw_beats_per_cycle": bwn / bwd, "rows_per_beat": a.rows_per_beat, "weight_port_bytes_per_cycle": a.n * a.rows_per_beat * a.cores * bwn / bwd, "mem_latency": a.lat, "prefill_tokens": len(ids), "decode_tokens": a.decode,
     "gemms_checked": checked["gemms"], "gemms_mismatching": checked["mismatch"], "batch": B, "tpu_tokens_equal_numpy_int_reference": gens == gens_ref,
     "greedy_agreement_with_float32": float(np.mean([x == y for g, f in zip(gens, gens_fp) for x, y in zip(g, f)])),
     "prefill": {"cycles": pre_cycles, "macs": pre_macs, "utilization": pre_macs / (pre_cycles * macs_per_cycle), "roofline_cycles": pre_roof, "roofline_fraction": pre_roof / pre_cycles},

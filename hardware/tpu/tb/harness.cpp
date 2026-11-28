@@ -25,6 +25,9 @@
 #ifndef HAS_COUNTS
 #define HAS_COUNTS 0      // 1 (v10+): host supplies cmd_tiles = kt*nt and cmd_outs = m*nt*groups
 #endif
+#ifndef RR
+#define RR 1              // v15+: weight rows per memory beat (a beat is RR*NN bytes, rows in ascending order)
+#endif
 #ifndef MMAXV
 #define MMAXV 64
 #endif
@@ -32,9 +35,9 @@
 #define KTMAXV 8
 #endif
 static Vtpu_core* d;
-template <class T> static void setb(T& sig, const uint8_t* bytes) {                 // bytes[0] = least-significant byte
-  if constexpr (std::is_integral<T>::value) { uint64_t v = 0; for (int i = 0; i < NN; i++) v |= (uint64_t)bytes[i] << (8 * i); sig = (T)v; }
-  else { for (size_t w = 0; w < sizeof(sig.m_storage) / 4; w++) { uint32_t v = 0; for (int b = 0; b < 4; b++) { size_t i = w * 4 + b; if (i < (size_t)NN) v |= (uint32_t)bytes[i] << (8 * b); } sig[w] = v; } }
+template <class T> static void setb(T& sig, const uint8_t* bytes, size_t len = NN) {  // bytes[0] = least-significant byte
+  if constexpr (std::is_integral<T>::value) { uint64_t v = 0; for (size_t i = 0; i < len; i++) v |= (uint64_t)bytes[i] << (8 * i); sig = (T)v; }
+  else { for (size_t w = 0; w < sizeof(sig.m_storage) / 4; w++) { uint32_t v = 0; for (int b = 0; b < 4; b++) { size_t i = w * 4 + b; if (i < len) v |= (uint32_t)bytes[i] << (8 * b); } sig[w] = v; } }
 }
 template <class T> static uint32_t word(const T& sig, int idx) {                      // idx-th 32-bit word
   if constexpr (std::is_integral<T>::value) return (uint32_t)(((uint64_t)sig) >> (32 * idx)); else return sig[idx];
@@ -75,7 +78,7 @@ int main() {
     d->cmd_tiles = kt * nt; d->cmd_outs = m * nt * ng;
 #endif
     d->cmd_valid = 1;
-    bool busy = false; int wait_c = 0, credit = 0, sent = 0; uint32_t base = 0, total = 0; bool cmd_taken = false, have_beat = false, pending_req = false; uint8_t held[NN] = {0};
+    bool busy = false; int wait_c = 0, credit = 0, sent = 0; uint32_t base = 0, total = 0; bool cmd_taken = false, have_beat = false, pending_req = false; uint8_t held[RR * NN] = {0};
     int64_t cycles = 0; bool done = false;
     while (!done) {
       // sample pre-edge outputs
@@ -92,28 +95,28 @@ int main() {
       }
       if (d->cmd_done) done = true;
       // memory model (registered outputs for the next cycle)
-      int nrvalid = 0, nready = 0; uint8_t beat[NN] = {0};
+      int nrvalid = 0, nready = 0; uint8_t beat[RR * NN] = {0};
 #if HAS_RREADY
       if (have_beat && d->mem_rready) { have_beat = false; }          // beat accepted at the coming edge
-      if (req && !busy && !pending_req) { nready = 1; busy = true; wait_c = lat; credit = 0; sent = 0; base = addr / NN; total = beats; }
+      if (req && !busy && !pending_req) { nready = 1; busy = true; wait_c = lat; credit = 0; sent = 0; base = addr / (NN * RR); total = beats; }
       if (busy && !have_beat) {
         if (wait_c > 0) wait_c--;
-        else { credit += bwn; if (credit >= bwd) { credit -= bwd; have_beat = true; memcpy(held, &dram[(size_t)(base + sent) * NN], NN); sent++; if ((uint32_t)sent == total) busy = false; } }
+        else { credit += bwn; if (credit >= bwd) { credit -= bwd; have_beat = true; memcpy(held, &dram[(size_t)(base + sent) * NN * RR], NN * RR); sent++; if ((uint32_t)sent == total) busy = false; } }
       }
-      if (have_beat) { nrvalid = 1; memcpy(beat, held, NN); }
+      if (have_beat) { nrvalid = 1; memcpy(beat, held, NN * RR); }
       // note: a beat presented for the next cycle stays presented until accepted
 #else
-      if (req && !busy) { nready = 1; busy = true; wait_c = lat; credit = 0; sent = 0; base = addr / NN; }
+      if (req && !busy) { nready = 1; busy = true; wait_c = lat; credit = 0; sent = 0; base = addr / (NN * RR); }
       else if (busy) {
         if (wait_c > 0) wait_c--;
-        else { credit += bwn; if (credit >= bwd) { credit -= bwd; nrvalid = 1; memcpy(beat, &dram[(size_t)(base + sent) * NN], NN); sent++; if ((uint32_t)sent == beats) busy = false; } }
+        else { credit += bwn; if (credit >= bwd) { credit -= bwd; nrvalid = 1; memcpy(beat, &dram[(size_t)(base + sent) * NN * RR], NN * RR); sent++; if ((uint32_t)sent == beats) busy = false; } }
       }
 #endif
       if (cmd_taken) d->cmd_valid = 0;
       if (d->cmd_valid && rdy_now) cmd_taken = true;     // taken at the coming edge
       if (!done) cycles++;
       tick();
-      d->mem_req_ready = nready; d->mem_rvalid = nrvalid; if (nrvalid) setb(d->mem_rdata, beat); d->eval();
+      d->mem_req_ready = nready; d->mem_rvalid = nrvalid; if (nrvalid) setb(d->mem_rdata, beat, NN * RR); d->eval();
       if (cycles > 2000000000LL) return 4;
     }
     want *= ng;
