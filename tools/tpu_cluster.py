@@ -41,13 +41,16 @@ res = {"alpha": alpha, "group_target": a.group_cols, "reduce": a.reduce, "ring_o
 # reference: unsharded (tp=1) with the groups of the tp-sharded layout, numpy integer backend
 ref = cluster.ClusterModel(D, 1, [cluster.RefBackend()], wsm, group_tp=a.tp, link_bytes_per_cycle=a.link, group_target=a.group_cols)
 tok_ref, lg_ref, _, _ = ref.generate(prompt, a.decode)
+del ref                                                                   # each ClusterModel holds a full int8 copy of the weights: keep one at a time
 # numpy-sharded (exact reference of the sharded computation)
 nsh = cluster.ClusterModel(D, a.tp, [cluster.RefBackend() for _ in range(a.tp)], wsm, link_bytes_per_cycle=a.link, reduce=a.reduce, group_target=a.group_cols)
 tok_ns, lg_ns, _, _ = nsh.generate(prompt, a.decode, forced=tok_ref)
+del nsh
 # RTL single chip (baseline cycles)
 b1 = rtl_backends(1)
 one = cluster.ClusterModel(D, 1, b1, wsm, group_tp=a.tp, link_bytes_per_cycle=a.link, group_target=a.group_cols)
 tok1, lg1, pre1, dec1 = one.generate(prompt, a.decode, forced=tok_ref)
+del one
 # RTL cluster
 bs = rtl_backends(a.tp)
 cl = cluster.ClusterModel(D, a.tp, bs, wsm, link_bytes_per_cycle=a.link, reduce=a.reduce, ring_fn=ring_fn, group_target=a.group_cols)
