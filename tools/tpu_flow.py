@@ -45,16 +45,37 @@ endmodule
 spec = SiliconSpec(design_name=top, verilog_files=files, clock_port="clk", clock_period_ns=clk, pdk="sky130A", core_utilization_pct=util, reset_port="rst_n", reset_active_low=True,
                    extra={"USE_SLANG": True, **json.loads(os.environ.get("TPU_FLOW_EXTRA", "{}")), **({"PNR_CORNERS": pnr_corners} if pnr_corners else {}), **({"PL_RESIZER_SETUP_SLACK_MARGIN": setup_margin, "GRT_RESIZER_SETUP_SLACK_MARGIN": setup_margin} if setup_margin is not None else {}), **({"PL_RESIZER_HOLD_SLACK_MARGIN": hold_margin, "GRT_RESIZER_HOLD_SLACK_MARGIN": hold_margin} if hold_margin is not None else {})})
 t = time.time()
-r = flow.run_flow(spec, work, tag=f"{version}_n{n}", timeout=14400)
-out = {"version": version, "N": n, "top": top, "clock_ns": clk, "flow_ok": r.ok, "seconds": round(time.time() - t), "failed_step": r.failed_step}
+r = flow.run_flow(spec, work, tag=f"{version}_n{n}", timeout=int(os.environ.get("TPU_FLOW_TIMEOUT_S", 6 * 3600)))
+KEEP = ("timing__", "design__", "power__", "antenna__", "route__drc_errors", "route__wirelength", "magic__", "klayout__", "lvs__", "clock__", "flow__")
+out = {"version": version, "N": n, "top": top, "clock_ns": clk, "core_utilization_pct": util, "hold_margin_ns": hold_margin, "setup_margin_ns": setup_margin, "pnr_corners": pnr_corners,
+       "extra": json.loads(os.environ.get("TPU_FLOW_EXTRA", "{}")), "mmax": os.environ.get("TPU_MMAX"), "ktmax": os.environ.get("TPU_KTMAX"),
+       "flow_ok": r.ok, "seconds": round(time.time() - t), "failed_step": r.failed_step, "errors": r.errors}
 print("flow ok:", r.ok, f"{time.time() - t:.0f} s", r.failed_step or "", r.errors[:2])
+# ALL metrics the run reported are saved, passing or not. A flow that stops early has no final/metrics.json: then the newest per-step state is used and labelled as partial.
+metrics = dict(r.metrics)
+out["metrics_complete"] = bool(metrics)
+if not metrics and r.run_dir:
+    states = sorted((p for p in r.run_dir.glob("*/state_out.json")), key=lambda p: int(p.parent.name.split("-")[0]) if p.parent.name.split("-")[0].isdigit() else -1)
+    if states:
+        metrics = json.loads(states[-1].read_text()).get("metrics", {})
+        out["metrics_from_step"] = states[-1].parent.name
+out["metrics"] = {k: v for k, v in metrics.items() if k.startswith(KEEP)}
+corners = {}
+for k, v in metrics.items():
+    if "__corner:" in k:
+        name, corner = k.split("__corner:", 1)
+        if name in ("timing__setup__ws", "timing__hold__ws", "timing__setup__tns", "timing__hold__tns", "design__max_slew_violation__count", "design__max_cap_violation__count"):
+            corners.setdefault(corner, {})[name.split("__", 1)[1]] = v
+out["corners"] = corners
 if r.ok:
     out["signoff"] = []
     for v in signoff.signoff(r):
         print(f"{v.check:28s} {v.status:8s} {v.source:10s} {v.detail[:100]}")
         out["signoff"].append({"check": v.check, "status": v.status, "source": v.source, "detail": v.detail[:200]})
-    out["metrics"] = {}
-    for k in ("design__instance__count", "design__instance__area", "design__die__area", "design__instance__count__class:sequential_cell", "power__total", "timing__setup__ws", "timing__hold__ws"):
-        out["metrics"][k] = r.metric(k)
-        print(k, r.metric(k))
+else:
+    out["signoff"] = "NOT RUN: the flow did not finish cleanly"
+for k in ("design__instance__area__stdcell", "design__instance__count__stdcell", "power__total", "timing__setup__ws", "timing__hold__ws", "magic__drc_error__count", "klayout__drc_error__count", "antenna__violating__nets"):
+    print(k, metrics.get(k, "NOT REPORTED"))
+for c, d in sorted(corners.items()):
+    print(c, d)
 Path(work / "result.json").write_text(json.dumps(out, indent=1, default=str))
