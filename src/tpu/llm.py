@@ -166,6 +166,11 @@ class Llama:
     def new_cache(self):
         return [{"k": np.zeros((0, self.cfg.kv_heads, self.cfg.head_dim), np.float32), "v": np.zeros((0, self.cfg.kv_heads, self.cfg.head_dim), np.float32)} for _ in range(self.cfg.layers)]
 
+    def kv_extend(self, cache, layer: int, k: np.ndarray, v: np.ndarray):
+        """Append the new positions k, v [T, kv_heads, hd] to this sequence's cache of `layer`; returns all cached (K, V). The hook a different KV store overrides."""
+        cache[layer]["k"] = np.concatenate([cache[layer]["k"], k]); cache[layer]["v"] = np.concatenate([cache[layer]["v"], v])
+        return cache[layer]["k"], cache[layer]["v"]
+
     def forward(self, tokens: np.ndarray, cache=None, start: int = 0) -> np.ndarray:
         """Logits for `tokens` [T] appended after `start` cached positions. Returns [T, vocab]."""
         c = self.cfg
@@ -180,8 +185,7 @@ class Llama:
             q, k, v = q.reshape(T, c.heads, c.head_dim), k.reshape(T, c.kv_heads, c.head_dim), v.reshape(T, c.kv_heads, c.head_dim)
             q, k = self.rope(q, pos), self.rope(k, pos)
             if cache is not None:
-                cache[L]["k"] = np.concatenate([cache[L]["k"], k]); cache[L]["v"] = np.concatenate([cache[L]["v"], v])
-                K, V = cache[L]["k"], cache[L]["v"]
+                K, V = self.kv_extend(cache, L, k, v)
             else:
                 K, V = k, v
             S = K.shape[0]
@@ -225,8 +229,7 @@ class Llama:
             out = np.zeros((B, c.heads, c.head_dim), np.float32)
             for b in range(B):
                 qb = self.rope(q[b:b + 1], pos[b:b + 1]); kb = self.rope(k[b:b + 1], pos[b:b + 1])
-                caches[b][L]["k"] = np.concatenate([caches[b][L]["k"], kb]); caches[b][L]["v"] = np.concatenate([caches[b][L]["v"], v[b:b + 1]])
-                K, V = caches[b][L]["k"], caches[b][L]["v"]
+                K, V = self.kv_extend(caches[b], L, kb, v[b:b + 1])
                 for hh in range(c.heads):
                     g = hh // rep
                     sc = self.attn_qk(qb[:, hh], K[:, g]) / np.sqrt(c.head_dim)
