@@ -12,12 +12,14 @@ D = str(config.model_dir())
 ap = argparse.ArgumentParser()
 ap.add_argument("--tp", type=int, required=True); ap.add_argument("--cores", type=int, default=1); ap.add_argument("--prefill", type=int, default=16); ap.add_argument("--decode", type=int, default=4)
 ap.add_argument("--link", type=int, default=16, help="inter-chip link width in bytes per core cycle"); ap.add_argument("--version", default="v10"); ap.add_argument("--reduce", choices=["gather", "allreduce"], default="gather")
+ap.add_argument("--alpha", type=float, default=None); ap.add_argument("--group-cols", type=int, default=quant.DEFAULT_GROUP_COLS, help="target K-group size (largest multiple of the tile that divides each shard)")
 ap.add_argument("--rtl-ring", action="store_true", help="with --reduce allreduce: run every all-reduce on the RTL ring (float32 adders) instead of the numpy emulation of its order"); ap.add_argument("--out")
 a = ap.parse_args()
 
 tk = llm.tokenizer(D)
 prompt = np.array(tk.encode(config.wikitext_text("test")[:20000]).ids)[:a.prefill]
-wsm = quant.load_smooth(D, quant.default_alpha(160))
+alpha = a.alpha if a.alpha is not None else quant.default_alpha(a.group_cols)
+wsm = quant.load_smooth(D, alpha)
 cfg = llm.Config.load(Path(D) / "config.json")
 ktmax = -(-max(cfg.hidden, cfg.inter) // 16) + 8
 wd = config.build_dir(f"{a.version}_n16")
@@ -35,20 +37,20 @@ if a.rtl_ring:
     ring_fn = lambda vecs: rtl.ring_allreduce(ring_exe, vecs, 16)[0]
 
 t0 = time.time()
-res = {"reduce": a.reduce, "ring_on_rtl": a.rtl_ring, "model": Path(D).name, "tp": a.tp, "cores_per_chip": a.cores, "link_bytes_per_cycle": a.link, "prefill": len(prompt), "decode_tokens": a.decode, "version": a.version}
+res = {"alpha": alpha, "group_target": a.group_cols, "reduce": a.reduce, "ring_on_rtl": a.rtl_ring, "model": Path(D).name, "tp": a.tp, "cores_per_chip": a.cores, "link_bytes_per_cycle": a.link, "prefill": len(prompt), "decode_tokens": a.decode, "version": a.version}
 # reference: unsharded (tp=1) with the groups of the tp-sharded layout, numpy integer backend
-ref = cluster.ClusterModel(D, 1, [cluster.RefBackend()], wsm, group_tp=a.tp, link_bytes_per_cycle=a.link)
+ref = cluster.ClusterModel(D, 1, [cluster.RefBackend()], wsm, group_tp=a.tp, link_bytes_per_cycle=a.link, group_target=a.group_cols)
 tok_ref, lg_ref, _, _ = ref.generate(prompt, a.decode)
 # numpy-sharded (exact reference of the sharded computation)
-nsh = cluster.ClusterModel(D, a.tp, [cluster.RefBackend() for _ in range(a.tp)], wsm, link_bytes_per_cycle=a.link, reduce=a.reduce)
+nsh = cluster.ClusterModel(D, a.tp, [cluster.RefBackend() for _ in range(a.tp)], wsm, link_bytes_per_cycle=a.link, reduce=a.reduce, group_target=a.group_cols)
 tok_ns, lg_ns, _, _ = nsh.generate(prompt, a.decode, forced=tok_ref)
 # RTL single chip (baseline cycles)
 b1 = rtl_backends(1)
-one = cluster.ClusterModel(D, 1, b1, wsm, group_tp=a.tp, link_bytes_per_cycle=a.link)
+one = cluster.ClusterModel(D, 1, b1, wsm, group_tp=a.tp, link_bytes_per_cycle=a.link, group_target=a.group_cols)
 tok1, lg1, pre1, dec1 = one.generate(prompt, a.decode, forced=tok_ref)
 # RTL cluster
 bs = rtl_backends(a.tp)
-cl = cluster.ClusterModel(D, a.tp, bs, wsm, link_bytes_per_cycle=a.link, reduce=a.reduce, ring_fn=ring_fn)
+cl = cluster.ClusterModel(D, a.tp, bs, wsm, link_bytes_per_cycle=a.link, reduce=a.reduce, ring_fn=ring_fn, group_target=a.group_cols)
 tokc, lgc, prec, decc = cl.generate(prompt, a.decode, forced=tok_ref)
 for b in b1 + bs:
     b.sim.close()

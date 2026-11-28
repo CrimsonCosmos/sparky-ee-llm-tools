@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from tpu import config, llm, quant, rtl
+from tpu import config, llm, perf, quant, rtl
 
 import os
 D = str(config.model_dir())     # any Llama-architecture model directory (config.json + safetensors + tokenizer.json)
@@ -92,7 +92,14 @@ def roofline(calls):
 
 
 pre_roof = roofline(sim.calls[:pre_calls]); dec_roof = roofline(sim.calls[pre_calls:])
+# the closed-form cycle model against the RTL, call by call (it covers single-array v6+ cores; the model's bubble is 0 there)
+model_check = None
+if a.cores == 1 and int(a.version[1:]) >= 6:
+    core = perf.Core(n=a.n, mmax=a.mmax, bn=bwn, bd=bwd, lat=a.lat, bubble=0)
+    diffs = [cyc - perf.gemm_cycles(core, m, k, n) for m, k, n, cyc in sim.calls]
+    model_check = {"calls": len(diffs), "calls_not_cycle_exact": sum(d != 0 for d in diffs), "total_rtl_minus_model_cycles": sum(diffs)}
 res = {
+    "model": Path(D).name, "alpha": a.alpha if a.alpha is not None else quant.default_alpha(a.group_cols), "ktmax": a.ktmax, "cycle_model_vs_rtl": model_check,
     "version": a.version, "cores": a.cores, "group_cols": a.group_cols, "gqa_grouped_attention": a.gqa, "N": a.n, "mmax": a.mmax, "bw_beats_per_cycle": bwn / bwd, "mem_latency": a.lat, "prefill_tokens": len(ids), "decode_tokens": a.decode,
     "gemms_checked": checked["gemms"], "gemms_mismatching": checked["mismatch"], "batch": B, "tpu_tokens_equal_numpy_int_reference": gens == gens_ref,
     "greedy_agreement_with_float32": float(np.mean([x == y for g, f in zip(gens, gens_fp) for x, y in zip(g, f)])),
