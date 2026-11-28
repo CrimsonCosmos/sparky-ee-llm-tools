@@ -64,6 +64,19 @@ Open, in order of expected value:
 **Cost** (`results/tpu/v15_synth_area_n8.json`, Yosys synthesis only, no layout): array area v10 283 766 um^2; v15 R=1 +11.3 %, R=2 +12.1 %, R=4 +15.3 %. Timing of v15 was NOT run through the flow.
 **What went wrong on the way:** the first write rule was wrong (random tests failed for every R > 1), and with R = N (a tile in one beat) single-row commands exposed an accumulator read-modify-write hazard that the single-bank schedule had hidden. Both are kept as tests; `test_without_the_write_rule_results_are_wrong` shows the rule is necessary.
 
+## 6. int8 KV cache (task C4)
+**What:** each cached token's values are stored as int8 with ONE float32 scale per token and KV head (keys were already quantised per token). The per-token value scale multiplies the attention probabilities before they are quantised, so the matrix unit runs the same GEMM and appending a token never rewrites earlier entries. Per cached token and head (hd = 64) K+V take 2 x (64 + 4) = 136 bytes against 512 in float32 (3.8x smaller). The numpy model still holds float32 arrays and applies this quantisation at use, which is numerically the same; a paged int8 store is serving-stack work (task E).
+**MEASURED** (integer path, 4097 tokens): SmolLM2-135M, group 160, test degradation over alpha 0.5..0.9: float KV +0.58/+0.39/+1.00/+0.49/+0.92 %, int8 KV +0.32/+0.73/+0.92/+0.70/+0.76 %; means 0.68 % and 0.69 %: **no measurable difference** (the spread between neighbouring alphas is larger than any KV effect). Selecting alpha on held-out text gives +0.39 % (float, alpha 0.6) and +0.70 % (int8, alpha 0.8). TinyLlama (alpha 0.5, group 160): int8 KV +0.21 % test / +0.05 % held-out, against +1.01 / +0.69 % with float KV; read it as "not worse". RTL: 903 GEMMs bit-exact with int8 KV (`results/tpu/c4_*`). KV traffic cycles do not change in the current cycle counts, because attention already streams K and V to the array as int8.
+
+## 7. Larger arrays (task C5): N = 16, 32, 64 on SmolLM2-135M (MEASURED, v10, `results/tpu/c5_*.json`)
+The weight port is N bytes per cycle, so **memory bandwidth grows with N** in this table. K-group 320 (divisible by all three N), 16-token prefill + 2 decode steps. Every run bit-exact; the closed-form cycle model is **exact on every simulator call at all three sizes** (no re-fit was needed).
+| N (MACs, port) | decode cycles/token, 1 seq (roofline) | decode cycles/token, 16 seqs (utilisation, roofline) | prefill utilisation (roofline) |
+|---|---|---|---|
+| 16 (256, 16 B) | 8.440 M (99.7 %) | 615 k (85.8 %, 91.5 %) | 99.8 % (99.8 %) |
+| 32 (1024, 32 B) | 4.235 M (99.4 %) | 336 k (39.3 %, 83.9 %) | 49.7 % (99.1 %) |
+| 64 (4096, 64 B) | 2.153 M (97.7 %) | 239 k (13.8 %, 58.8 %) | 24.4 % (97.3 %) |
+**Reading:** single-sequence decode is memory bound, so it follows the port (3.92x from N=16 to 64) while 16x the MACs sit idle. With 16 sequences, N=64 is only 2.6x faster than N=16 with 16x the multipliers, because tiles with fewer than N rows leave the array mostly empty and each tile still costs at least N cycles to load. The 50 % / 24 % prefill utilisation is the 16-row prefill used here (M < N), not a property of long prefills. Timing and area at N = 32/64 were not run through the flow.
+
 ## Sources
 - [TPU v5e specifications (Google Cloud)](https://docs.cloud.google.com/tpu/docs/v5e): 393 TOPS int8, 197 TFLOPs bf16, 16 GB HBM; bandwidth 819 GB/s on one Google page and 800 GB/s on another.
 - [TPU7x (Ironwood) (Google Cloud)](https://docs.cloud.google.com/tpu/docs/tpu7x): 4,614 TFLOPs fp8, ~7,380 GB/s HBM, 192 GB.

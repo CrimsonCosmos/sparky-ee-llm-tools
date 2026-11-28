@@ -70,3 +70,19 @@ def test_smooth_view_matches_independent_folding_and_preserves_the_function():
     broken[p + "input_layernorm.weight"] = base.w[p + "input_layernorm.weight"]          # forget one half of a fold: the check above must notice
     folded.w = broken
     assert np.abs(folded.forward(ids) - ref).max() > 1e-2 * np.abs(ref).max()
+
+
+def test_int8_kv_value_path_matches_float_attention_and_is_appendable():
+    """attn_pv with an int8 value cache against the float32 product p @ v (independent reference); and appending tokens never changes the stored int8 of earlier tokens."""
+    rng = np.random.default_rng(3)
+    v = (rng.standard_normal((40, 64)) * rng.uniform(0.1, 3.0, (40, 1))).astype(np.float32)
+    p = llm.softmax(rng.standard_normal((5, 40)).astype(np.float32) * 3).astype(np.float32)
+    m = quant.QuantLlama.__new__(quant.QuantLlama)
+    m.log, m.igemm, m.kv_int8 = [], quant.igemm_reference, True
+    out = m.attn_pv(p, v)
+    ref = p @ v
+    assert np.abs(out - ref).max() < 0.03 * np.abs(ref).max()
+    wrong = m.attn_pv(p, v[::-1].copy())
+    assert np.abs(wrong - ref).max() > 0.1 * np.abs(ref).max()               # the bound above is tight enough to notice a wrong cache
+    a, sa = quant.quant_rows(v[:17]); b, sb = quant.quant_rows(v)
+    assert np.array_equal(a, b[:17]) and np.array_equal(sa, sb[:17])

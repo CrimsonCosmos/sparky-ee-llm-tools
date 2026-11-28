@@ -11,6 +11,7 @@ HELD_OUT_OFFSET_CHARS = 200000          # start of the held-out text inside the 
 
 ap = argparse.ArgumentParser()
 ap.add_argument("n", type=int); ap.add_argument("alphas", type=float, nargs="+"); ap.add_argument("--group", type=int, nargs="*", default=[0], help="K-group columns (0 = none), several allowed")
+ap.add_argument("--kv-int8", action="store_true", help="int8 KV cache with one scale per cached token")
 ap.add_argument("--out")
 a = ap.parse_args()
 D = str(config.model_dir())
@@ -25,7 +26,7 @@ stats = quant.load_calibration_stats(D)
 t0 = time.time()
 pf_h, pf_t = llm.perplexity(base, held, 256), llm.perplexity(base, test, 256)
 print(f"float32: held-out val {pf_h:.3f}, test {pf_t:.3f} ({len(held)}/{len(test)} tokens) [{time.time() - t0:.0f} s]", flush=True)
-res = {"model": Path(D).name, "tokens_held_out": len(held), "tokens_test": len(test), "window": 256, "calibration_tokens": quant.CALIB_TOKENS, "integer_path": "tpu.exact (exact int32 via float32 BLAS)",
+res = {"model": Path(D).name, "tokens_held_out": len(held), "tokens_test": len(test), "window": 256, "calibration_tokens": quant.CALIB_TOKENS, "integer_path": "tpu.exact (exact int32 via float32 BLAS)", "kv_int8": a.kv_int8,
        "ppl_float32": {"held_out": pf_h, "test": pf_t}, "settings": []}
 
 
@@ -39,7 +40,7 @@ def save():
 for g in a.group:
     for al in a.alphas:
         t0 = time.time()
-        q = quant.QuantLlama(D, igemm=exact.igemm, igemm_groups=exact.igemm_groups); q.w = quant.SmoothWeights(base.w, base.cfg, stats, al); q.group_cols = g
+        q = quant.QuantLlama(D, igemm=exact.igemm, igemm_groups=exact.igemm_groups); q.w = quant.SmoothWeights(base.w, base.cfg, stats, al); q.group_cols = g; q.kv_int8 = a.kv_int8
         ph, pt = llm.perplexity(q, held, 256), llm.perplexity(q, test, 256)
         res["settings"].append({"group_cols": g, "alpha": al, "ppl_held_out": ph, "ppl_test": pt, "held_out_pct": 100 * (ph / pf_h - 1), "test_pct": 100 * (pt / pf_t - 1)})
         print(f"group {g} alpha {al}: held-out val {ph:.3f} ({100 * (ph / pf_h - 1):+.2f} %)   test {pt:.3f} ({100 * (pt / pf_t - 1):+.2f} %) [{time.time() - t0:.0f} s]", flush=True)

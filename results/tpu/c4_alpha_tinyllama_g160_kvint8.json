@@ -1,0 +1,31 @@
+{
+ "model": "tinyllama",
+ "tokens_held_out": 4097,
+ "tokens_test": 4097,
+ "window": 256,
+ "calibration_tokens": 1537,
+ "integer_path": "tpu.exact (exact int32 via float32 BLAS)",
+ "kv_int8": true,
+ "ppl_float32": {
+  "held_out": 11.81856632232666,
+  "test": 13.649453163146973
+ },
+ "settings": [
+  {
+   "group_cols": 160,
+   "alpha": 0.5,
+   "ppl_held_out": 11.823994636535645,
+   "ppl_test": 13.677833557128906,
+   "held_out_pct": 0.04593039511677777,
+   "test_pct": 0.20792330390611014
+  }
+ ],
+ "selected_on_held_out": {
+  "group_cols": 160,
+  "alpha": 0.5,
+  "ppl_held_out": 11.823994636535645,
+  "ppl_test": 13.677833557128906,
+  "held_out_pct": 0.04593039511677777,
+  "test_pct": 0.20792330390611014
+ }
+}

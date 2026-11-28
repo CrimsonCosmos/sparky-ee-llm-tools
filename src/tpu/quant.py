@@ -61,6 +61,7 @@ class QuantLlama(Llama):
         super().__init__(model_dir)
         self.igemm = igemm
         self.igemm_groups = igemm_groups                          # (xq, wq, group_cols) -> int32 [groups, M, N]
+        self.kv_int8 = False                                      # values stored as int8 with ONE scale per cached token (appendable); see attn_pv
         self.group_cols = 0                                       # 0: one scale pair per GEMM; >0: K-group quantisation of the big linears (activations and weights)
         self._wq: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self.act_clip: float | None = None                      # activation scale quantile (None = absmax)
@@ -123,6 +124,13 @@ class QuantLlama(Llama):
         return (self.igemm(qq, kq).astype(np.float32) * sq[:, None]) * sk[None, :]
 
     def attn_pv(self, p, v):                                   # [T,S] x [S,hd]: contraction over S, so V^T [hd,S] is the weight; scale per hd column
+        if self.kv_int8:
+            # int8 KV cache: a value row is quantised once, when its token is cached, with its own scale (a per-COLUMN scale would change whenever a token is appended). The token scale is a
+            # factor of position s only, so it moves onto the probabilities: sum_s p[t,s] sv[s] vq[s,d] = sum_s (p[t,s] sv[s]) vq[s,d]. Same GEMM on the matrix unit. Keys are already per token.
+            vq, sv = quant_rows(v)
+            pq, sp = quant_rows(p * sv[None, :])
+            self.log.append(("pv", p.shape[0], p.shape[1], v.shape[1]))
+            return self.igemm(pq, np.ascontiguousarray(vq.T)).astype(np.float32) * sp[:, None]
         pq, sp = quant_rows(p)
         sv = np.abs(v).max(axis=0) / QMAX
         sv = np.where(sv == 0, 1.0, sv).astype(np.float32)

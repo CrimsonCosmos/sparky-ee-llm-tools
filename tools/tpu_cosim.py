@@ -13,6 +13,7 @@ D = str(config.model_dir())     # any Llama-architecture model directory (config
 ap = argparse.ArgumentParser()
 ap.add_argument("version"); ap.add_argument("--n", type=int, default=16); ap.add_argument("--mmax", type=int, default=64); ap.add_argument("--ktmax", type=int, default=96)
 ap.add_argument("--prefill", type=int, default=32); ap.add_argument("--decode", type=int, default=8)
+ap.add_argument("--kv-int8", action="store_true", help="int8 KV cache with one scale per cached token (quant.QuantLlama.kv_int8)")
 ap.add_argument("--rows-per-beat", type=int, default=1, help="v15+: weight rows per memory beat; --bw then counts beats of rows_per_beat*N bytes")
 ap.add_argument("--batch", type=int, default=1, help="decode B sequences together (M=B on every weight GEMM)"); ap.add_argument("--cores", type=int, default=1, help="K parallel arrays (v8 tpu_multi), each with its own weight port"); ap.add_argument("--group-cols", type=int, default=0, help="K-group quantisation: columns per group (multiple of N; v9 core)"); ap.add_argument("--gqa", action="store_true", help="GQA-grouped attention GEMMs"); ap.add_argument("--bw", default="1/1"); ap.add_argument("--lat", type=int, default=0); ap.add_argument("--out"); ap.add_argument("--alpha", type=float, default=None)
 a = ap.parse_args()
@@ -57,7 +58,7 @@ def run(model, tokens, ndecode):
     return out
 
 
-qm = quant.QuantLlama(D, igemm=tpu_igemm, igemm_groups=tpu_igemm_groups); qm.w = wsm; qm.group_attn = a.gqa; qm.group_cols = a.group_cols
+qm = quant.QuantLlama(D, igemm=tpu_igemm, igemm_groups=tpu_igemm_groups); qm.w = wsm; qm.group_attn = a.gqa; qm.group_cols = a.group_cols; qm.kv_int8 = a.kv_int8
 t0 = time.time()
 B = a.batch
 alltok = np.array(tk.encode(text).ids)
@@ -80,7 +81,7 @@ gen = gens[0]
 sim.close()
 wall = time.time() - t0
 dec_cycles = sim.cycles - pre_cycles; dec_macs = sim.macs - pre_macs; dec_abuf = sim.abuf_cycles - pre_abuf
-ref_model = quant.QuantLlama(D); ref_model.w = wsm; ref_model.group_attn = a.gqa; ref_model.group_cols = a.group_cols
+ref_model = quant.QuantLlama(D); ref_model.w = wsm; ref_model.group_attn = a.gqa; ref_model.group_cols = a.group_cols; ref_model.kv_int8 = a.kv_int8
 fp = llm.Llama(D)
 gens_ref = [run(ref_model, seqs[b], a.decode) for b in range(B)]
 gens_fp = [run(fp, seqs[b], a.decode) for b in range(B)]
@@ -101,7 +102,7 @@ if a.cores == 1 and int(a.version[1:]) >= 6:
     model_check = {"calls": len(diffs), "calls_not_cycle_exact": sum(d != 0 for d in diffs), "total_rtl_minus_model_cycles": sum(diffs)}
 res = {
     "model": Path(D).name, "alpha": a.alpha if a.alpha is not None else quant.default_alpha(a.group_cols), "ktmax": a.ktmax, "cycle_model_vs_rtl": model_check,
-    "version": a.version, "cores": a.cores, "group_cols": a.group_cols, "gqa_grouped_attention": a.gqa, "N": a.n, "mmax": a.mmax, "bw_beats_per_cycle": bwn / bwd, "rows_per_beat": a.rows_per_beat, "weight_port_bytes_per_cycle": a.n * a.rows_per_beat * a.cores * bwn / bwd, "mem_latency": a.lat, "prefill_tokens": len(ids), "decode_tokens": a.decode,
+    "version": a.version, "cores": a.cores, "group_cols": a.group_cols, "gqa_grouped_attention": a.gqa, "kv_int8": a.kv_int8, "N": a.n, "mmax": a.mmax, "bw_beats_per_cycle": bwn / bwd, "rows_per_beat": a.rows_per_beat, "weight_port_bytes_per_cycle": a.n * a.rows_per_beat * a.cores * bwn / bwd, "mem_latency": a.lat, "prefill_tokens": len(ids), "decode_tokens": a.decode,
     "gemms_checked": checked["gemms"], "gemms_mismatching": checked["mismatch"], "batch": B, "tpu_tokens_equal_numpy_int_reference": gens == gens_ref,
     "greedy_agreement_with_float32": float(np.mean([x == y for g, f in zip(gens, gens_fp) for x, y in zip(g, f)])),
     "prefill": {"cycles": pre_cycles, "macs": pre_macs, "utilization": pre_macs / (pre_cycles * macs_per_cycle), "roofline_cycles": pre_roof, "roofline_fraction": pre_roof / pre_cycles},
