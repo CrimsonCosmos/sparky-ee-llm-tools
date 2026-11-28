@@ -1,4 +1,6 @@
 {
+ "clock_ns": 17.0,
+ "N": 8,
  "run": "arm64 container reproduction of v7 tpu_array N=8, 17 ns, util 35 %, hold margin 0.8, setup margin 2.4 (LibreLane 3.0.17 image, tools/tpu_flow_docker.sh)",
  "compared_with": "results/tpu/v7_array_n8_flow_17ns_signoff_clean.json",
  "metrics_compared": 94,

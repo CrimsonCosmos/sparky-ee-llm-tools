@@ -1,0 +1,66 @@
+{
+ "model": "smollm2",
+ "backend": "rtl",
+ "version": "v10",
+ "N": 8,
+ "cores": 1,
+ "requests": 12,
+ "max_batch": 8,
+ "kv": {
+  "pages": 64,
+  "page_tokens": 16,
+  "bytes_per_page": 195840
+ },
+ "prompt_tokens_range": "4:32",
+ "new_tokens_range": "2:16",
+ "seed": 0,
+ "group_cols": 160,
+ "alpha": 0.7,
+ "ASSUMED_clock_mhz": 58.82,
+ "ASSUMED_power_w": 0.0711,
+ "power_source": "LibreLane vectorless estimate (default activity) of the v10 N=8 core with MMAX=4 flop buffers, results/tpu/v10_core_n8_flow_17ns_arm64_base.json; the simulated core has MMAX=64 buffers, so its real power would be higher; 58.82 MHz = the 17 ns clock that core closes setup at (its ff hold check did NOT pass)",
+ "policies": {
+  "continuous": {
+   "decode_steps": 21,
+   "mean_decode_batch": 4.809523809523809,
+   "max_pages_in_use": 20,
+   "generated_tokens": 113,
+   "prompt_tokens": 238,
+   "prefill_cycles": 516550734,
+   "decode_cycles": 366924086,
+   "simulation_wall_s": 195.92182612419128,
+   "gemms": 65013,
+   "gemms_mismatching": 0,
+   "ESTIMATE_accelerator_s": 15.019973138388304,
+   "ESTIMATE_generated_tokens_per_s": 7.523315718268009,
+   "ESTIMATE_energy_j": 1.0679200901394084,
+   "ESTIMATE_j_per_generated_token": 0.009450620266720429
+  },
+  "static": {
+   "decode_steps": 28,
+   "mean_decode_batch": 3.607142857142857,
+   "max_pages_in_use": 19,
+   "generated_tokens": 113,
+   "prompt_tokens": 238,
+   "prefill_cycles": 516550734,
+   "decode_cycles": 484611761,
+   "simulation_wall_s": 221.5250289440155,
+   "gemms": 65860,
+   "gemms_mismatching": 0,
+   "ESTIMATE_accelerator_s": 17.02078366201972,
+   "ESTIMATE_generated_tokens_per_s": 6.63894226281419,
+   "ESTIMATE_energy_j": 1.2101777183696023,
+   "ESTIMATE_j_per_generated_token": 0.010709537330704445
+  }
+ },
+ "both_policies_same_tokens": true,
+ "cpu_reference_float32_numpy": {
+  "machine": "arm64 Darwin",
+  "wall_s_MEASURED": 0.8340868949890137,
+  "generated_tokens": 113,
+  "generated_tokens_per_s_MEASURED": 135.47749122888257,
+  "same_tokens_as_int8_engine_fraction": 0.8141592920353983,
+  "note": "numpy with the platform BLAS, attention looped per sequence in Python; not an optimised CPU server. llama.cpp: NOT RUN"
+ },
+ "comparison_caveat": "accelerator figures are simulated cycles at an assumed clock and EXCLUDE all host work (norms, rope, softmax, scales); the CPU figure is measured wall time of everything. Not a like-for-like speed comparison."
+}
