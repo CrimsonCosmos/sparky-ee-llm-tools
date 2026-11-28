@@ -1,0 +1,24 @@
+{
+ "kind": "PROJECTION from ring cycle laws that are exact against the RTL; ideal links (no latency); requires on-chip norm and requantisation, which do not exist",
+ "assumed_link_bytes_per_cycle": 64,
+ "rows": 64,
+ "hidden": 4096,
+ "group_cols": 160,
+ "tp": {
+  "2": {
+   "allreduce_cycles": 16399,
+   "sequence_parallel_cycles": 10301,
+   "ratio": 0.628148057808403
+  },
+  "4": {
+   "allreduce_cycles": 24619,
+   "sequence_parallel_cycles": 15461,
+   "ratio": 0.6280108859011333
+  },
+  "8": {
+   "allreduce_cycles": 28771,
+   "sequence_parallel_cycles": 18062,
+   "ratio": 0.6277849223176115
+  }
+ }
+}

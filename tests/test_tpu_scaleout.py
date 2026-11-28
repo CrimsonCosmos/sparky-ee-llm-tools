@@ -23,3 +23,16 @@ def test_projection_matches_measured_cluster(fname, model, tp):
         total += s["step_cycles"]
     meas = r["cluster"]["decode_cycles_per_token"] * n_dec
     assert abs(total - meas) <= 0.01 * meas, (total, meas)
+
+
+def test_sequence_parallel_projection_composes_the_two_ring_laws():
+    """Hand check for an ideal 16-byte link: payload bytes of the variant are (4 + 1 + overhead)/8 of the all-reduce's, so for long vectors its cycle ratio tends to that."""
+    link = scaleout.Link(bytes_per_cycle=16, latency=0, credit_beats=1 << 30)
+    rows, hidden, g, tp = 64, 4096, 160, 4
+    full = scaleout.collective_cycles(link, tp, rows, hidden)
+    sp = scaleout.sequence_parallel_collective_cycles(link, tp, rows, hidden, g)
+    all_reduce_bytes = 2 * (tp - 1) * rows * hidden * 4 / tp                     # per link: reduce-scatter + float all-gather
+    variant_bytes = (tp - 1) * rows * hidden * 4 / tp + (tp - 1) * rows / tp * (hidden + 4 * 26)
+    assert abs(sp / full - variant_bytes / all_reduce_bytes) < 0.01
+    with pytest.raises(ValueError):
+        scaleout.sequence_parallel_collective_cycles(link, tp, 3, hidden, g)

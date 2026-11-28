@@ -1,0 +1,27 @@
+link model: ideal (v13 law: no latency, one beat per cycle)
+ASSUMED inputs: chip = 1 arrays of 8x8 at 58.82 MHz (0.0 TOPS peak, weight port 0 GB/s), 32 GB per chip, link 16 B/cycle (1 GB/s per direction), collective = ring allreduce; decode batch 64, context 1024; int8 weights and KV.
+
+Llama-3-8B-class, strong scaling with tensor parallelism (same batch, more chips)
+  chips  TP x PP x DP  micro-b   step ms   tokens/s   comm %   GB/chip  fits   scaling eff vs 1 replica baseline
+      1   1 x  1 x  1       8   128913.21        0.5     0.0     11.80  yes    100.0 %
+      2   2 x  1 x  1       8   64528.27        1.0     0.1      5.90  yes     99.9 %
+      4   4 x  1 x  1       8   32335.95        2.0     0.3      2.95  yes     99.7 %
+      8   8 x  1 x  1       8   16240.11        3.9     0.8      1.47  yes     99.2 %
+
+Llama-3-8B-class, growing the cluster (TP=8 groups, pipeline stages, data-parallel replicas; every replica serves its own batch)
+  chips  TP x PP x DP  micro-b   step ms   tokens/s   comm %   GB/chip  fits   scaling eff vs 1 replica baseline
+      8   8 x  1 x  1       8   16240.11        3.9     0.8      1.47  yes      -
+     16   8 x  1 x  2       8   16240.11        7.9     0.8      1.47  yes      -
+     32   8 x  1 x  4       8   16240.11       15.8     0.8      1.47  yes      -
+     64   8 x  1 x  8       8   16240.11       31.5     0.8      1.47  yes      -
+    128   8 x  2 x  8       8    9197.37       55.7     0.8      0.74  yes      -
+    256   8 x  4 x  8       8    5675.65       90.2     0.8      0.37  yes      -
+
+Llama-3-70B-class (weights alone ~70 GB): tensor x pipeline parallel
+  chips  TP x PP x DP  micro-b   step ms   tokens/s   comm %   GB/chip  fits   scaling eff vs 1 replica baseline
+      4   4 x  1 x  1       8   297743.76        0.2     0.2     20.06  yes      -
+      8   8 x  1 x  1       8   149230.48        0.4     0.4     10.03  yes      -
+     16   8 x  2 x  1       8   84066.76        0.8     0.4      5.01  yes      -
+     32   8 x  4 x  1       8   51484.20        1.2     0.4      2.51  yes      -
+     64   8 x  8 x  1       8   35193.76        1.8     0.4      1.25  yes      -
+

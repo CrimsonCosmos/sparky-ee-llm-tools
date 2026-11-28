@@ -58,6 +58,23 @@ def lm_head_cycles(chip: Chip, model: dict, tp: int, rows: int) -> int:
     return perf.gemm_cycles(_core(chip, rows), rows, model["hidden"], -(-model["vocab"] // tp), chip.cores)
 
 
+def sequence_parallel_collective_cycles(link: Link, tp: int, rows: int, hidden: int, group_cols: int) -> int:
+    """Reduce-scatter-only variant (task D4): the partial outputs are reduce-scattered BY ROWS (v16 rs_only), each chip adds the residual, normalises and re-quantises only its rows, and the
+    activations are all-gathered as int8 plus one float32 scale per K-group and row. Requires rows divisible by tp, and norm + requantisation ON each chip (not built: task C3), so this is a
+    projection. The two ring laws used are each exact against their RTL."""
+    if tp <= 1:
+        return 0
+    if rows % tp:
+        raise ValueError(f"sequence parallelism needs the row count ({rows}) to be a multiple of tp ({tp}): a row cannot be normalised if it is split")
+    lat = 0 if link.latency is None else link.latency
+    credit = link.credit_beats if link.latency is not None else 1 << 30
+    nbc = -(-(-(-rows * hidden * 4 // link.bytes_per_cycle)) // tp)
+    rs = perf.ring_allreduce_fc_cycles(tp, nbc, link.rate[0], link.rate[1], lat, credit, rs_only=True)
+    payload = rows // tp * (hidden + 4 * -(-hidden // group_cols))
+    gather = perf.ring_allgather_cycles(tp, payload, link.bytes_per_cycle) * link.rate[1] // link.rate[0] + (tp - 1) * lat
+    return rs + gather + link.hop_cycles
+
+
 def collective_cycles(link: Link, tp: int, rows: int, hidden: int) -> int:
     if link.latency is not None:
         if link.reduce != "allreduce":
