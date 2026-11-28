@@ -95,7 +95,7 @@ pre_roof = roofline(sim.calls[:pre_calls]); dec_roof = roofline(sim.calls[pre_ca
 # the closed-form cycle model against the RTL, call by call (it covers single-array v6+ cores; the model's bubble is 0 there)
 model_check = None
 if a.cores == 1 and int(a.version[1:]) >= 6:
-    core = perf.Core(n=a.n, mmax=a.mmax, bn=bwn, bd=bwd, lat=a.lat, bubble=0)
+    core = perf.core_for(a.version, n=a.n, mmax=a.mmax, bn=bwn, bd=bwd, lat=a.lat)
     diffs = [cyc - perf.gemm_cycles(core, m, k, n) for m, k, n, cyc in sim.calls]
     model_check = {"calls": len(diffs), "calls_not_cycle_exact": sum(d != 0 for d in diffs), "total_rtl_minus_model_cycles": sum(diffs)}
 res = {

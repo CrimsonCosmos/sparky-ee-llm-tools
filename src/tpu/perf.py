@@ -21,6 +21,15 @@ class Core:
     bubble: int = 1             # idle cycle at each tile hand-over: 1 for v3-v5, 0 for v6 (swap decided in the cycle of the last weight beat)
 
 
+def core_for(version: str, **kw) -> Core:
+    """The schedule parameters of an RTL version (v3 onwards; each entry is checked cycle-exact by tests/test_tpu_perf.py): v3 array latency 2n-1; v3-v5 one hand-over bubble; v6+ none;
+    v10+ one more cycle for the pipelined accumulator."""
+    v = int(version.lstrip("v"))
+    if v < 3:
+        raise ValueError("the closed-form model covers v3 onwards")
+    return Core(array_lat_extra=-1 if v == 3 else (1 if v >= 10 else 0), bubble=1 if v <= 5 else 0, **kw)
+
+
 def gemm_cycles(c: Core, m: int, k: int, n_out: int, cores: int = 1) -> int:
     """`cores` arrays (tpu_multi) split the output column tiles; the slowest core (largest share, ceil(nt/cores) tiles) sets the time."""
     if cores > 1:
