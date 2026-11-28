@@ -8,7 +8,7 @@ pytestmark = pytest.mark.skipif(not toolchain.which("verilator"), reason="NOT RU
 N, MMAX, KTMAX = 8, 16, 4
 
 
-VERSIONS = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v9", "v10"]
+VERSIONS = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v9", "v10", "v14"]
 
 
 @pytest.fixture(scope="module", params=["v1"])      # the SystemVerilog testbench lays tiles out in v1 (reverse-row) order; every later version is tested through the C++ harness (hsim)
@@ -105,10 +105,11 @@ def test_multi_core_bit_exact_and_model(version, cores, tmp_path):
             s.close()
 
 
+@pytest.mark.parametrize("version", ["v10", "v14"])
 @pytest.mark.parametrize("gk", [1, 2, 3, 5])
-def test_k_group_partial_sums_v9(gk, tmp_path):
+def test_k_group_partial_sums_v9(gk, version, tmp_path):
     """v9: with K-groups the core returns one exact int32 partial sum per group of gk K-tiles; their sum is the full GEMM, each equals numpy's partial matmul."""
-    exe = rtl.build_harness("v10", N, MMAX, KTMAX, tmp_path)
+    exe = rtl.build_harness(version, N, MMAX, KTMAX, tmp_path)
     rng = np.random.default_rng(gk)
     s = rtl.Sim(exe, MMAX, (1, 1), 0, n=N)
     try:
