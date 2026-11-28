@@ -1,5 +1,5 @@
 link model: ideal (v13 law: no latency, one beat per cycle)
-ASSUMED inputs: chip = 1 arrays of 8x8 at 58.82 MHz (0.0 TOPS peak, weight port 0 GB/s), 32 GB per chip, link 16 B/cycle (1 GB/s per direction), collective = ring allreduce; decode batch 64, context 1024; int8 weights and KV.
+ASSUMED inputs: chip = 1 arrays of 8x8 at 58.82 MHz (0.00753 TOPS peak, weight port 0.471 GB/s), 32 GB per chip, link 16 B/cycle (0.941 GB/s per direction), collective = ring allreduce; decode batch 64, context 1024; int8 weights and KV.
 
 Llama-3-8B-class, strong scaling with tensor parallelism (same batch, more chips)
   chips  TP x PP x DP  micro-b   step ms   tokens/s   comm %   GB/chip  fits   scaling eff vs 1 replica baseline

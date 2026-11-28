@@ -20,8 +20,8 @@ if a.link_latency is not None:
     credit = a.link_credit if a.link_credit is not None else perf.ring_fc_full_rate_credit(a.link_latency, bn, bd)
 link = scaleout.Link(bytes_per_cycle=a.link, reduce=a.reduce) if a.link_latency is None else scaleout.Link(bytes_per_cycle=a.link, reduce=a.reduce, latency=a.link_latency, rate=(bn, bd), credit_beats=credit)
 print("link model: " + ("ideal (v13 law: no latency, one beat per cycle)" if a.link_latency is None else f"flow-controlled v16 law: ASSUMED latency {a.link_latency} cycles, {bn}/{bd} beats per cycle, {credit} beats of receive buffer per link"))
-print(f"ASSUMED inputs: chip = {a.cores} arrays of {a.n}x{a.n} at {a.clock_mhz:g} MHz ({2 * a.n * a.n * a.cores * chip.clock_hz / 1e12:.1f} TOPS peak, weight port {a.n * a.cores * chip.clock_hz / 1e9:.0f} GB/s), "
-      f"{a.mem_gb:g} GB per chip, link {a.link} B/cycle ({a.link * chip.clock_hz / 1e9:.0f} GB/s per direction), collective = ring {a.reduce}; decode batch {a.batch}, context {a.ctx}; int8 weights and KV.\n")
+print(f"ASSUMED inputs: chip = {a.cores} arrays of {a.n}x{a.n} at {a.clock_mhz:g} MHz ({2 * a.n * a.n * a.cores * chip.clock_hz / 1e12:.3g} TOPS peak, weight port {a.n * a.cores * chip.clock_hz / 1e9:.3g} GB/s), "
+      f"{a.mem_gb:g} GB per chip, link {a.link} B/cycle ({a.link * chip.clock_hz / 1e9:.3g} GB/s per direction), collective = ring {a.reduce}; decode batch {a.batch}, context {a.ctx}; int8 weights and KV.\n")
 
 
 def best(model, tp, pp, batch):
