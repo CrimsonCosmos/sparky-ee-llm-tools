@@ -5,6 +5,7 @@ residual adds) is host float32 arithmetic."""
 from __future__ import annotations
 
 import json
+from collections.abc import MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,8 +17,20 @@ def bf16_to_f32(raw: np.ndarray) -> np.ndarray:
     return (raw.astype(np.uint32) << 16).view(np.float32)
 
 
+def tensor_to_f32(raw: np.ndarray, dtype: str, shape) -> np.ndarray:
+    if dtype == "BF16":
+        arr = bf16_to_f32(np.frombuffer(raw, dtype=np.uint16))
+    elif dtype == "F32":
+        arr = np.frombuffer(raw, dtype=np.float32)
+    elif dtype == "F16":
+        arr = np.frombuffer(raw, dtype=np.float16).astype(np.float32)
+    else:
+        raise ValueError(f"unsupported dtype {dtype}")
+    return np.array(arr).reshape(shape)
+
+
 def load_safetensors(path: Path) -> dict[str, np.ndarray]:
-    """Minimal safetensors reader (header JSON + raw buffers); handles BF16/F32/F16 without torch."""
+    """Minimal safetensors reader (header JSON + raw buffers); handles BF16/F32/F16 without torch. Loads everything; the model class uses LazyWeights."""
     buf = np.memmap(path, dtype=np.uint8, mode="r")
     n = int.from_bytes(bytes(buf[:8]), "little")
     header = json.loads(bytes(buf[8:8 + n]))
@@ -26,17 +39,56 @@ def load_safetensors(path: Path) -> dict[str, np.ndarray]:
         if name == "__metadata__":
             continue
         s, e = meta["data_offsets"]
-        raw = buf[8 + n + s:8 + n + e]
-        if meta["dtype"] == "BF16":
-            arr = bf16_to_f32(np.frombuffer(raw, dtype=np.uint16))
-        elif meta["dtype"] == "F32":
-            arr = np.frombuffer(raw, dtype=np.float32)
-        elif meta["dtype"] == "F16":
-            arr = np.frombuffer(raw, dtype=np.float16).astype(np.float32)
-        else:
-            raise ValueError(f"unsupported dtype {meta['dtype']}")
-        out[name] = np.array(arr).reshape(meta["shape"])
+        out[name] = tensor_to_f32(buf[8 + n + s:8 + n + e], meta["dtype"], meta["shape"])
     return out
+
+
+class LazyWeights(MutableMapping):
+    """Read-only memory-mapped safetensors (one file, or shards listed in model.safetensors.index.json). A tensor is converted to float32 each time it is asked for and NOT kept, so a
+    multi-GB model costs the resident memory of the tensors in use. Kept: 1-D tensors (norms) and the token embedding (indexed on every forward). Assigned entries override the file."""
+
+    KEEP = ("embed_tokens.weight",)
+
+    def __init__(self, model_dir: str | Path):
+        d = Path(model_dir)
+        index = d / "model.safetensors.index.json"
+        files = sorted(set(json.loads(index.read_text())["weight_map"].values())) if index.is_file() else ["model.safetensors"]
+        self._meta: dict[str, tuple] = {}
+        for f in files:
+            buf = np.memmap(d / f, dtype=np.uint8, mode="r")
+            n = int.from_bytes(bytes(buf[:8]), "little")
+            for name, meta in json.loads(bytes(buf[8:8 + n])).items():
+                if name != "__metadata__":
+                    s, e = meta["data_offsets"]
+                    self._meta[name] = (buf[8 + n + s:8 + n + e], meta["dtype"], meta["shape"])
+        self._over: dict[str, np.ndarray] = {}
+        self._kept: dict[str, np.ndarray] = {}
+
+    def __getitem__(self, name: str) -> np.ndarray:
+        if name in self._over:
+            return self._over[name]
+        if name in self._kept:
+            return self._kept[name]
+        raw, dtype, shape = self._meta[name]
+        a = tensor_to_f32(raw, dtype, shape)
+        if len(shape) == 1 or name.endswith(self.KEEP):
+            self._kept[name] = a
+        return a
+
+    def __setitem__(self, name, value):
+        self._over[name] = value
+
+    def __delitem__(self, name):
+        del self._over[name]
+
+    def __contains__(self, name):
+        return name in self._over or name in self._meta
+
+    def __iter__(self):
+        return iter({**self._meta, **self._over})
+
+    def __len__(self):
+        return len({**self._meta, **self._over})
 
 
 @dataclass
@@ -81,7 +133,7 @@ class Llama:
     def __init__(self, model_dir: str | Path):
         d = Path(model_dir)
         self.cfg = Config.load(d / "config.json")
-        self.w = load_safetensors(d / "model.safetensors")
+        self.w = LazyWeights(d)
         c = self.cfg
         inv = 1.0 / (c.rope_theta ** (np.arange(0, c.head_dim, 2, dtype=np.float64) / c.head_dim))
         self.inv_freq = inv.astype(np.float32)

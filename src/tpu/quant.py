@@ -3,6 +3,9 @@
 per cache row/column, scores and probabilities per row."""
 from __future__ import annotations
 
+from collections.abc import MutableMapping
+from pathlib import Path
+
 import numpy as np
 
 from .llm import Llama
@@ -62,46 +65,56 @@ class QuantLlama(Llama):
         self._wq: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self.act_clip: float | None = None                      # activation scale quantile (None = absmax)
         self.w_mse = False                                      # per-output-channel weight scale chosen to minimise squared error instead of absmax
+        self._nrows: dict[str, int] = {}
         self.log: list[tuple[str, int, int, int]] = []          # (name, M, K, N) of every GEMM issued
+
+    def _quant_weight(self, w):
+        return quant_rows_mse(w) if self.w_mse else quant_rows(w)          # per output channel = per row of [out, in]
 
     def qweight(self, name: str) -> tuple[np.ndarray, np.ndarray]:
         if name not in self._wq:
-            self._wq[name] = quant_rows_mse(self.w[name]) if self.w_mse else quant_rows(self.w[name])         # per output channel = per row of [out, in]
+            self._wq[name] = self._quant_weight(self.w[name])
         return self._wq[name]
+
+    def _gemm_scaled(self, x, name, wq, sw, grouped: bool) -> np.ndarray:
+        """Quantise the activations, run the integer GEMM (the unit the TPU replaces) and apply both scales."""
+        self.log.append((name, x.shape[0], x.shape[1], wq.shape[0]))
+        if grouped:
+            xq, sx = quant_rows_grouped(x, self.group_cols)
+            parts = self.igemm_groups(xq, wq, self.group_cols).astype(np.float32)      # [groups, M, N]
+            return np.einsum("gmn,mg,ng->mn", parts, sx, sw, optimize=True).astype(np.float32)
+        xq, sx = quant_rows(x, self.act_clip)
+        return (self.igemm(xq, wq).astype(np.float32) * sx[:, None]) * sw[None, :]
 
     def linear(self, x, name):
         if self.group_cols and x.shape[1] > self.group_cols:
-            return self._linear_grouped(x, name)
-        wq, sw = self.qweight(name)
-        xq, sx = quant_rows(x, self.act_clip)
-        self.log.append((name, x.shape[0], x.shape[1], wq.shape[0]))
-        return (self.igemm(xq, wq).astype(np.float32) * sx[:, None]) * sw[None, :]
+            key = (name, self.group_cols)
+            if key not in self._wq:
+                self._wq[key] = quant_rows_grouped(self.w[name], self.group_cols)     # wq [N,K] int8, sw [N, groups]
+            return self._gemm_scaled(x, name, *self._wq[key], True)
+        return self._gemm_scaled(x, name, *self.qweight(name), False)
 
     fuse = True                                                 # fuse projections sharing an input into one GEMM (bit-identical: scales are per output channel)
 
     def linear_multi(self, x, names):
+        """Fused projections: one GEMM over the concatenated output channels. The int8 weight is assembled from the per-matrix quantisations (scales are per output channel, so this is bit-identical
+        to quantising the concatenated float matrix, which is never materialised)."""
         if not self.fuse or len(names) == 1:
             return [self.linear(x, n) for n in names]
-        key = "fused:" + "|".join(names)
-        if key not in self.w:
-            self.w[key] = np.concatenate([np.asarray(self.w[n]) for n in names], axis=0)
-        y = self.linear(x, key)
-        out, o = [], 0
-        for n in names:
-            w = self.w[n].shape[0]
-            out.append(y[:, o:o + w]); o += w
-        return out
-
-    def _linear_grouped(self, x, name):
-        g = self.group_cols
-        key = (name, g)
+        grouped = bool(self.group_cols) and x.shape[1] > self.group_cols
+        key = ("fused:" + "|".join(names), self.group_cols if grouped else 0)
         if key not in self._wq:
-            self._wq[key] = quant_rows_grouped(self.w[name], g)     # wq [N,K] int8, sw [N, groups]
+            parts = [quant_rows_grouped(self.w[n], self.group_cols) if grouped else self._quant_weight(self.w[n]) for n in names]
+            self._wq[key] = (np.concatenate([p[0] for p in parts], axis=0), np.concatenate([p[1] for p in parts], axis=0))
         wq, sw = self._wq[key]
-        xq, sx = quant_rows_grouped(x, g)
-        self.log.append((name, x.shape[0], x.shape[1], wq.shape[0]))
-        parts = self.igemm_groups(xq, wq, g).astype(np.float32)      # [groups, M, N]
-        return np.einsum("gmn,mg,ng->mn", parts, sx, sw, optimize=True).astype(np.float32)
+        y = self._gemm_scaled(x, key[0], wq, sw, grouped)
+        cuts = np.cumsum([self._rows(n) for n in names])[:-1]
+        return np.split(y, cuts, axis=1)
+
+    def _rows(self, name: str) -> int:
+        if name not in self._nrows:
+            self._nrows[name] = int(self.w[name].shape[0])
+        return self._nrows[name]
 
     def attn_qk(self, q, k):                                   # [T,hd] x [S,hd]^T: K rows are the "weights" (N = S)
         qq, sq = quant_rows(q)
@@ -118,49 +131,90 @@ class QuantLlama(Llama):
         return (self.igemm(pq, np.ascontiguousarray(vq.T)).astype(np.float32) * sp[:, None]) * sv[None, :]
 
 
-def smooth_weights(model: Llama, calib_ids: np.ndarray, alpha: float = 0.5, window: int = 256) -> dict[str, np.ndarray]:
-    """SmoothQuant (Xiao et al.): move activation outlier magnitude into the weights with per-input-channel factors s_j = max|x_j|^alpha / max|W_:j|^(1-alpha), folded OFFLINE into existing parameters so the
-    network function is unchanged in exact arithmetic and the hardware needs nothing new: the factor of q/k/v is folded into input_layernorm, of gate/up into post_attention_layernorm, of down_proj into up_proj's
-    output rows. Not applied to o_proj (its input channels are tied across grouped heads, so no exact fold) or to the tied lm_head. Activation statistics come from float32 runs on `calib_ids` (a text DISJOINT
-    from the evaluation text). Returns a modified copy of the weight dict."""
-    c = model.cfg
+def calibration_stats(model: Llama, calib_ids: np.ndarray, window: int = 256) -> dict[str, np.ndarray]:
+    """max |input| per input channel of every linear layer, from float32 runs over `calib_ids` (independent of alpha)."""
     stats: dict[str, np.ndarray] = {}
-
-    class Rec(Llama):
-        pass
     rec = Llama.__new__(Llama)
     rec.__dict__.update(model.__dict__)
-    orig = model.linear
+    orig = Llama.linear.__get__(rec)
 
     def hook(x, name):
-        key = name
-        stats[key] = np.maximum(stats.get(key, 0.0), np.abs(x).max(axis=0))
+        stats[name] = np.maximum(stats.get(name, 0.0), np.abs(x).max(axis=0))
         return orig(x, name)
     rec.linear = hook
     for s in range(0, len(calib_ids) - 1, window):
         rec.forward(calib_ids[s:s + window])
-    w = {k: v.copy() for k, v in model.w.items()}
-    for L in range(c.layers):
-        p = f"model.layers.{L}."
+    return stats
 
-        def factor(act_max: np.ndarray, mats: list[np.ndarray]) -> np.ndarray:
-            wmax = np.maximum.reduce([np.abs(m_).max(axis=0) for m_ in mats])
-            s = (np.maximum(act_max, 1e-5) ** alpha) / (np.maximum(wmax, 1e-5) ** (1 - alpha))
-            return np.maximum(s, 1e-5).astype(np.float32)
-        qkv = [w[p + f"self_attn.{n}_proj.weight"] for n in ("q", "k", "v")]
-        s = factor(stats[p + "self_attn.q_proj.weight"], qkv)
-        w[p + "input_layernorm.weight"] = w[p + "input_layernorm.weight"] / s
-        for n in ("q", "k", "v"):
-            w[p + f"self_attn.{n}_proj.weight"] = w[p + f"self_attn.{n}_proj.weight"] * s[None, :]
-        gu = [w[p + "mlp.gate_proj.weight"], w[p + "mlp.up_proj.weight"]]
-        s = factor(stats[p + "mlp.gate_proj.weight"], gu)
-        w[p + "post_attention_layernorm.weight"] = w[p + "post_attention_layernorm.weight"] / s
-        for n in ("gate", "up"):
-            w[p + f"mlp.{n}_proj.weight"] = w[p + f"mlp.{n}_proj.weight"] * s[None, :]
-        s = factor(stats[p + "mlp.down_proj.weight"], [w[p + "mlp.down_proj.weight"]])
-        w[p + "mlp.up_proj.weight"] = w[p + "mlp.up_proj.weight"] / s[:, None]      # u' = u / s  (rows of up_proj)
-        w[p + "mlp.down_proj.weight"] = w[p + "mlp.down_proj.weight"] * s[None, :]
-    return w
+
+class SmoothWeights(MutableMapping):
+    """SmoothQuant (Xiao et al.) as a VIEW over the original weights: per-input-channel factors s_j = max|x_j|^alpha / max|W_:j|^(1-alpha) are folded into existing parameters, so the network
+    function is unchanged in exact arithmetic and the hardware needs nothing new: the factor of q/k/v is folded into input_layernorm, of gate/up into post_attention_layernorm, of down_proj
+    into up_proj's output rows. Not applied to o_proj (its input channels are tied across grouped heads, so no exact fold) or to the lm_head. Only the factor vectors are stored; a folded
+    tensor is computed when asked for. `stats` come from `calibration_stats` on text DISJOINT from the evaluation text."""
+
+    def __init__(self, base, cfg, stats: dict[str, np.ndarray], alpha: float):
+        self.base, self.cfg, self.stats, self.alpha = base, cfg, stats, alpha
+        self._f: dict[tuple[str, int], np.ndarray] = {}
+        self._over: dict[str, np.ndarray] = {}
+        self._kept: dict[str, np.ndarray] = {}
+
+    def factor(self, kind: str, layer: int) -> np.ndarray:
+        """kind: 'qkv' | 'gu' | 'down'."""
+        if (kind, layer) not in self._f:
+            p = f"model.layers.{layer}."
+            names = {"qkv": [p + f"self_attn.{n}_proj.weight" for n in ("q", "k", "v")], "gu": [p + f"mlp.{n}_proj.weight" for n in ("gate", "up")], "down": [p + "mlp.down_proj.weight"]}[kind]
+            act = self.stats[names[0]]
+            wmax = np.maximum.reduce([np.abs(self.base[n]).max(axis=0) for n in names])
+            s = (np.maximum(act, 1e-5) ** self.alpha) / (np.maximum(wmax, 1e-5) ** (1 - self.alpha))
+            self._f[(kind, layer)] = np.maximum(s, 1e-5).astype(np.float32)
+        return self._f[(kind, layer)]
+
+    def __getitem__(self, name: str) -> np.ndarray:
+        if name in self._over:
+            return self._over[name]
+        if name in self._kept:
+            return self._kept[name]
+        w = self.base[name]
+        parts = name.split(".")
+        if name.startswith("model.layers."):
+            L, rest = int(parts[2]), ".".join(parts[3:])
+            if rest == "input_layernorm.weight":
+                w = w / self.factor("qkv", L)
+            elif rest in ("self_attn.q_proj.weight", "self_attn.k_proj.weight", "self_attn.v_proj.weight"):
+                w = w * self.factor("qkv", L)[None, :]
+            elif rest == "post_attention_layernorm.weight":
+                w = w / self.factor("gu", L)
+            elif rest == "mlp.gate_proj.weight":
+                w = w * self.factor("gu", L)[None, :]
+            elif rest == "mlp.up_proj.weight":
+                w = (w * self.factor("gu", L)[None, :]) / self.factor("down", L)[:, None]      # u' = u / s  (rows of up_proj)
+            elif rest == "mlp.down_proj.weight":
+                w = w * self.factor("down", L)[None, :]
+        if w.ndim == 1:
+            self._kept[name] = w
+        return w
+
+    def __setitem__(self, name, value):
+        self._over[name] = value
+
+    def __delitem__(self, name):
+        del self._over[name]
+
+    def __contains__(self, name):
+        return name in self._over or name in self.base
+
+    def __iter__(self):
+        return iter({**dict.fromkeys(self.base), **dict.fromkeys(self._over)})
+
+    def __len__(self):
+        return len(set(self.base) | set(self._over))
+
+
+def smooth_weights(model: Llama, calib_ids: np.ndarray, alpha: float = 0.5, window: int = 256) -> dict[str, np.ndarray]:
+    """Eager version: a materialised dict of the SmoothQuant-folded weights (small models only; large models use SmoothWeights)."""
+    view = SmoothWeights(model.w, model.cfg, calibration_stats(model, calib_ids, window), alpha)
+    return {k: np.array(view[k]) for k in view}
 
 
 DEFAULT_ALPHA = 0.6        # chosen on HELD-OUT validation text (tools/tpu_alpha_select.py: 0.4 +4.51 %, 0.5 +2.00 %, 0.6 +1.17 %, 0.7 +2.63 %); test-set result reported separately
@@ -174,15 +228,24 @@ def default_alpha(group_cols: int = 0) -> float:
     return DEFAULT_ALPHA_GROUPED if group_cols else DEFAULT_ALPHA
 
 
-def load_smooth(model_dir, alpha: float = DEFAULT_ALPHA, calib_text_file: str | None = None) -> dict:
-    """SmoothQuant-folded weight dict for `alpha`, cached next to the model (calibration: first 1537 tokens of the validation split)."""
-    from pathlib import Path
+CALIB_CHARS, CALIB_TOKENS = 60000, 1537          # calibration text: the first CALIB_TOKENS tokens of the first CALIB_CHARS characters of the validation split
+
+
+def load_calibration_stats(model_dir, calib_text_file=None) -> dict[str, np.ndarray]:
+    """Calibration statistics, computed once per model and cached next to it (calib_stats.npz)."""
     from . import config, llm
-    f = Path(model_dir) / f"smooth_a{alpha}.npz"
+    f = Path(model_dir) / "calib_stats.npz"
     if f.exists():
         return dict(np.load(f))
     tk = llm.tokenizer(model_dir)
-    calib = np.array(tk.encode(open(calib_text_file or config.wikitext("validation"), encoding="utf-8").read()[:60000]).ids)[:1537]
-    w = smooth_weights(llm.Llama(model_dir), calib, alpha)
-    np.savez(f, **w)
-    return w
+    calib = np.array(tk.encode(open(calib_text_file or config.wikitext("validation"), encoding="utf-8").read()[:CALIB_CHARS]).ids)[:CALIB_TOKENS]
+    stats = calibration_stats(llm.Llama(model_dir), calib)
+    np.savez(f, **stats)
+    return stats
+
+
+def load_smooth(model_dir, alpha: float = DEFAULT_ALPHA, calib_text_file=None) -> SmoothWeights:
+    """SmoothQuant-folded weights for `alpha` as a lazy view (see SmoothWeights)."""
+    from . import llm
+    base = llm.Llama(model_dir)
+    return SmoothWeights(base.w, base.cfg, load_calibration_stats(model_dir, calib_text_file), alpha)
