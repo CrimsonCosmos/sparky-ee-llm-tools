@@ -67,11 +67,34 @@ Whole core (N=8, small flop-based buffers). First run (v9, `results/tpu/v9_core_
 - Memory is a parametrised model (bandwidth, latency), not a DRAM controller; host work (RMSNorm, RoPE, softmax, SiLU, scale arithmetic) is not on the TPU.
 - Cycle counts come from the RTL simulation; absolute tokens/s depend on the clock: the signed-off 8x8 array closes the slow corner at 17 ns (about 59 MHz); at that clock the 4-array serving demo (572 k cycles per generated token) would be about 100 tokens/s for 4 sequences batched on a 135M model. Derived from measured cycles and the signed-off clock of the smaller N=8 array, not a measurement of the N=16 design.
 - ABUF fill by the host is excluded from the cycle counts (overlappable in a real system, not modelled).
-- The 135M model is small; larger Llama-family shapes use the same GEMM interface but were not run.
+- The largest model run on the RTL is TinyLlama-1.1B (below). Nothing above about 1.1B has been run.
+
+## A 1.1B model on the same RTL: TinyLlama-1.1B (criteria: `docs/NEXT_A_LARGE_MODELS.md`)
+TinyLlama-1.1B-Chat-v1.0 (Apache-2.0): 22 layers, hidden 2048, FFN 5632, 32 query heads over 4 KV heads, untied lm_head, vocabulary 32000. It is chat-tuned, so only int8-vs-float32 ratios on identical tokens mean anything. No RTL change was needed (v10, N=16; the activation buffer is built 360 tiles deep).
+
+**MEASURED (RTL simulation, every GEMM compared with numpy int32 integers)** `results/tpu/v10_cosim_tinyllama_g160.json`: 16-token prefill + 3 tokens, **795 GEMMs, 0 mismatches**, tokens equal to the pure-integer reference (and to float32 on these 3 tokens, too few to say anything about quality). Prefill 64.76 M cycles at 99.96 % of the memory roofline; decode **64.69 M cycles/token at 99.97 % of the roofline** (99.94 % including the un-overlapped activation fill); decode array utilisation 6.3 % at batch 1, which IS the roofline. The closed-form cycle model equals the RTL **exactly on all 971 simulator calls** (`perf.core_for`).
+
+**MEASURED quality (integer path, not executed on the RTL)** `results/tpu/alpha_select_tinyllama_1.1b.json`: 15 settings; alpha and group size chosen on held-out validation text, 4097 tokens each. float32: held-out 11.819, test 13.649.
+| K-group | held-out best alpha | held-out | test at that alpha |
+|---|---|---|---|
+| 160 | 0.5 (**selected**) | +0.69 % | **+1.01 %** (13.787) |
+| 320 | 0.8 | +0.96 % | +1.07 % |
+| none | 0.8 | +1.02 % | +2.20 % (misses the 2 % line) |
+
+The 2 % criterion is met with groups of 160. Held-out differences between the grouped settings (+0.69 to +1.14 %) are small; the exact choice is not meaningful beyond "use groups". The integer path here is `tpu.exact` (float32 BLAS, exact by construction because every partial sum stays below 2^24; tested equal to numpy int32, `tests/test_tpu_exact.py`). A perplexity run on the RTL itself was not done for this model.
+
+**What had to change** (all host side): memory-mapped bf16 weights converted on use; SmoothQuant as an on-demand view over the original weights (only activation statistics and factor vectors are stored; on 135M all 272 folded tensors and the integer-path logits are bit-identical to the previous eager code); fused projections assembled from int8 pieces; the cluster executor's untied head, KV replication and uneven FFN shards (`tests/test_tpu_cluster_shapes.py`). Multi-threaded Verilator was not needed: the single-chip co-simulation takes about 2.5 minutes on an Apple M-series laptop. Eight chips: see `docs/TPU_SCALEOUT.md`.
+
+## Reproduction on a second host (macOS arm64)
+All paths now come from `src/tpu/config.py` (`TPU_DATA_DIR`, `TPU_MODEL_DIR`, `TPU_WIKITEXT_DIR`, `TPU_BUILD_DIR`); WikiText-2 comes from `tools/tpu_fetch_data.py`. Host: Apple silicon, Verilator 5.054, numpy on Accelerate; flows in LibreLane 3.0.17's arm64 container (`tools/tpu_flow_docker.sh`).
+* **Identical:** every cycle count, GEMM count and token of the 3-chip RTL-ring run (`results/tpu/repro_arm64_cluster_135m_tp3_rtlring.json`); 903 GEMMs bit-exact in the v10 co-simulation (`repro_arm64_v10_cosim_135m_g160.json`); float32 perplexity 25.432 (test) and 23.636 (held-out); the signed-off 8x8 array flow, **94 of 94 compared metrics identical**, 9 corners clean, independent re-runs agree (`v7_array_n8_flow_17ns_arm64_repro.json`).
+* **Not identical:** integer-path perplexity at 135M, group 160, alpha 0.7: 25.686 (+1.00 %) here against 25.662 (+0.91 %) recorded (`repro_arm64_alpha_135m_g160.json`), and cluster logits differ from the recorded ones (largest reported change: a top-1/top-2 margin, 0.04 -> 0.22). The old and new weight code are bit-identical on this host, so the cause is outside it; the likely one is float32 host arithmetic (BLAS) differing in the calibration statistics and scales, which flips int8 roundings. That attribution is NOT separately proven. Treat about +-0.1 percentage points as host-dependent noise in every quality number.
+* **Did not reproduce:** `tests/test_tpu_rtl.py` failed 40 fixture set-ups with Verilator 5.054, which rejects the SystemVerilog testbench's unconnected `.*` ports for v3-v8. Those fixtures only built tests that were then skipped (the testbench covers v1's tile order only); the fixture is now v1 only, so no coverage changed.
 
 ## Reproduce
 ```
-python tools/tpu_fetch_model.py ; PYTHONPATH=src python -m pytest tests/test_tpu_rtl.py
+python tools/tpu_fetch_data.py ; python tools/tpu_fetch_model.py ; PYTHONPATH=src python -m pytest tests/test_tpu_rtl.py
+TPU_MODEL_DIR=<tinyllama dir> PYTHONPATH=src python tools/tpu_cosim.py v10 --n 16 --ktmax 360 --prefill 16 --decode 3 --gqa --group-cols 160 --alpha 0.5
 PYTHONPATH=src python tools/tpu_cosim.py v3 --n 16 --prefill 16 --decode 3 [--batch 16]
 PYTHONPATH=src python tools/tpu_ppl.py v3 513
 python tools/tpu_flow.py v7 8 14 <workdir> tpu_array 35 0.8

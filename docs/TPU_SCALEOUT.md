@@ -60,3 +60,12 @@ PYTHONPATH=src TPU_MODEL_DIR=$HOME/.local/share/sparky/tpu/smollm2_360m python t
 PYTHONPATH=src python tools/tpu_cluster_quality.py 1025 3                                                       # sharded vs unsharded perplexity
 PYTHONPATH=src python tools/tpu_scaleout.py --reduce allreduce [--link 16 --n 128 --cores 4 --clock-mhz 1000 --mem-gb 32 --batch 64 --ctx 1024]
 ```
+
+## Eight chips, 1.1B model: TinyLlama on 8 RTL chips with the RTL ring all-reduce (MEASURED in RTL simulation)
+`results/tpu/cluster_tinyllama_tp8_allreduce_rtlring.json` (v10, N=16 per chip, one array each, alpha 0.5, 16-token prefill + 4 tokens, teacher forced). More chips (8) than KV heads (4): each KV head is replicated on 2 chips, which compute its k and v twice.
+| | 1 chip | 8 chips | speed-up (efficiency) |
+|---|---|---|---|
+| decode cycles/token | 64.69 M | 8.32 M | **7.78x (97.2 %)** |
+| prefill cycles (16 tokens) | 64.76 M | 8.91 M | **7.27x (90.8 %)** |
+
+4256 GEMMs on the 8 chips (and 1060 on the single chip), **0 mismatches** against numpy int32; the RTL-sharded logits equal the numpy-sharded logits **exactly**; against the unsharded model with the same code the largest logit difference is 0.37 (logit scale 17.3) and the greedy token agreed on 4 of 4 steps (one top-1/top-2 margin is only 0.025, so that agreement is not a quality statement). Ring cycles are 0.52 % of decode and 7.1 % of prefill. Sharding forces smaller K-groups than the single-chip run (hidden 128, o_proj shard 128, down_proj shard 64, because groups may not straddle a shard); **perplexity of this sharded layout was not measured**. The link is the idealised one used so far (16 bytes per core cycle, no flow control, one clock), and host float work is not counted.

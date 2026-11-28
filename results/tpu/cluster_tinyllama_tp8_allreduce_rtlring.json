@@ -1,0 +1,79 @@
+{
+ "alpha": 0.5,
+ "group_target": 160,
+ "reduce": "allreduce",
+ "ring_on_rtl": true,
+ "model": "tinyllama",
+ "tp": 8,
+ "cores_per_chip": 1,
+ "link_bytes_per_cycle": 16,
+ "prefill": 16,
+ "decode_tokens": 4,
+ "version": "v10",
+ "groups": {
+  "hidden": 128,
+  "o_proj_shard": 128,
+  "down_proj_shard": [
+   64,
+   64,
+   64,
+   64,
+   64,
+   64,
+   64,
+   64
+  ]
+ },
+ "gemms_checked_cluster": 4256,
+ "gemms_mismatching_cluster": 0,
+ "gemms_checked_single": 1060,
+ "gemms_mismatching_single": 0,
+ "rtl_cluster_logits_equal_numpy_sharded_exactly": true,
+ "rtl_cluster_tokens_equal_numpy_sharded": true,
+ "sharded_vs_unsharded_max_abs_logit_diff": 0.36968135833740234,
+ "sharded_vs_unsharded_logit_scale": 17.30643653869629,
+ "comparison": "teacher forced: every model is fed the reference tokens, so logits are compared on identical contexts",
+ "reference_tokens": [
+  3082,
+  11339,
+  29892,
+  8881
+ ],
+ "sharded_argmax_equals_unsharded_argmax_per_step": [
+  1,
+  1,
+  1,
+  1
+ ],
+ "reference_top1_top2_logit_margin_per_step": [
+  1.2304086685180664,
+  0.02516937255859375,
+  0.5126962661743164,
+  0.4095029830932617
+ ],
+ "sharded_tokens_equal_unsharded": true,
+ "tokens": [
+  3082,
+  11339,
+  29892,
+  8881
+ ],
+ "single_chip": {
+  "prefill_cycles": 64764734,
+  "decode_cycles": 194055282,
+  "decode_cycles_per_token": 64685094.0
+ },
+ "cluster": {
+  "prefill_cycles": 8914553,
+  "prefill_collective_cycles": 634623,
+  "decode_cycles": 24947139,
+  "decode_collective_cycles": 129789,
+  "decode_cycles_per_token": 8315713.0
+ },
+ "decode_speedup": 7.778658787286189,
+ "decode_scaling_efficiency": 0.9723323484107737,
+ "prefill_speedup": 7.265056812158726,
+ "prefill_scaling_efficiency": 0.9081321015198407,
+ "collectives_per_token": 45,
+ "wall_s": 380.946897983551
+}
