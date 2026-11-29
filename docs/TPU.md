@@ -81,7 +81,7 @@ Flows run in LibreLane 3.0.17's arm64 container (`tools/tpu_flow_docker.sh`); `t
 | v10 core, attempt 3 (array + buffers + control; not signed off) | 0.751 mm^2 | 0.067 W | 18 pJ |
 
 The core's estimate being LOWER than that of the array it contains shows that these vectorless figures cannot be trusted to better than a factor of order two; a real figure needs switching activity from simulation (not done).
-**N=16 array (B1), first attempt:** stopped in detailed routing, very likely out of memory (7.4 GB resident of the Docker VM's 7.65 GB; no explicit error); no routed layout, so no sign-off result (`results/tpu/v7_array_n16_flow_17ns_drt_stopped.json`, partial pre-route metrics only). A retry with 2 routing threads was started to need less memory.
+**N=16 array (B1), first attempt:** stopped in detailed routing, very likely out of memory (7.4 GB resident of the Docker VM's 7.65 GB; no explicit error); no routed layout, so no sign-off result (`results/tpu/v7_array_n16_flow_17ns_drt_stopped.json`, partial pre-route metrics only). A retry with 2 routing threads got further: the **first full routing pass completed with 0 router violations** (4.79 m of wire, 181 antenna net violations), then it stopped in a later antenna-repair reroute at 7.2 GB, again very likely out of memory (`results/tpu/v7_array_n16_flow_17ns_drt_t2_stopped.json`). Finishing the flow likely needs a Docker VM with more than 7.65 GB.
 **Not run:** the N=16 core, SRAM macros in the flow (B2; the RTL is ready: v14 puts both buffers behind a synchronous RAM and is cycle-identical to v10, 903 GEMMs of the real model bit-exact), the ring node (B5).
 
 ## Honest limits
