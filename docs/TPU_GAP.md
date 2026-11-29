@@ -44,11 +44,12 @@ Done and measured (RTL, bit-exact): v2 shadow weights, v3 streaming fetch, v4 re
 Scale-out beyond one chip is documented in `docs/TPU_SCALEOUT.md` (measured on 3 and 5 RTL chips, projected beyond).
 Open, in order of expected value:
 1. (done: multi-row weight write, section 5. At N=128 x4 the earlier 1.4-1.7x remains a PROJECTION that has not been re-derived with the v15 schedule.)
-2. Pipelined command queue with a double-buffered activation buffer: removes about 3 % of per-command overhead and activation-fill cycles at N=16 (1.2-1.3x only at N=128 with thousands of tiny attention GEMMs). Not built.
-3. SRAM macros for the activation buffer and accumulators (OpenRAM), and the N=16 core through the flow; the flop-based buffers dominate area now (about 8,200 flops at N=8 with tiny buffers).
-4. On-chip requantisation/dequantisation and the vector work (SiLU, RMSNorm, softmax): removes int32 output traffic and host work; not built, host work is not in the cycle counts.
-5. Hold residue of -0.02 ns in the ff corners of the core (flop-to-flop skew chains) and a clean independent re-run of the whole core.
-6. Long-context KV handling (int4 KV, MLA/windowing are model-level and need accuracy validation), sparsity, fp8, calibrated int4 weights (GPTQ/AWQ-class tooling not available here).
+2. Pipelined command queue with a double-buffered activation buffer (task C2): removes about 3 % of per-command overhead and activation-fill cycles at N=16 (1.2-1.3x only at N=128 with thousands of tiny attention GEMMs). Not built; both figures are projections.
+3. On-chip requantisation/dequantisation and the vector work (SiLU, RMSNorm, softmax) (task C3): **not built, and now the most important gap for an end-to-end claim** (section 8).
+4. SRAM macros in the flow (task B2): the RTL is ready (v14: both buffers behind a synchronous 1w1r RAM, cycle-identical to v10); the macro run itself was not done. The PDK's SRAM macros ship ONE Liberty corner and their read is a half-cycle path, so such a run could not be called 9-corner signed off.
+5. Core sign-off (task B3): the ff hold residue is fixed and all register-to-register paths are clean in 9 corners; 43 input-port hold paths fail at max_ss pending an interface timing specification (`docs/TPU.md`).
+6. Calibrated low-bit weights (task C6, GPTQ/AWQ-class from an existing implementation): not attempted. Long-context KV handling, sparsity, fp8: not attempted.
+Since this list was first written: multi-row weight write (section 5), int8 KV (section 6), N=32/64 (section 7), a 1.1B model (`docs/TPU.md`), ring flow control, pipeline/data parallelism (`docs/TPU_SCALEOUT.md`) and a serving engine (`docs/TPU.md`) are done.
 
 ## 5. Multi-row weight write (v15, task C1; criteria and hazard analysis: `docs/NEXT_C1_MULTIROW.md`)
 **What:** R weight rows per memory beat, two shadow banks per PE used alternately, and a per-beat rule that a row may be rewritten only after the previous swap has passed it. With one shadow register a wider port gains nothing (the period stays >= N); with two banks the shortest period is max(M, N/R beats, N/2 on average, 2).
@@ -76,6 +77,9 @@ The weight port is N bytes per cycle, so **memory bandwidth grows with N** in th
 | 32 (1024, 32 B) | 4.235 M (99.4 %) | 336 k (39.3 %, 83.9 %) | 49.7 % (99.1 %) |
 | 64 (4096, 64 B) | 2.153 M (97.7 %) | 239 k (13.8 %, 58.8 %) | 24.4 % (97.3 %) |
 **Reading:** single-sequence decode is memory bound, so it follows the port (3.92x from N=16 to 64) while 16x the MACs sit idle. With 16 sequences, N=64 is only 2.6x faster than N=16 with 16x the multipliers, because tiles with fewer than N rows leave the array mostly empty and each tile still costs at least N cycles to load. The 50 % / 24 % prefill utilisation is the 16-row prefill used here (M < N), not a property of long prefills. Timing and area at N = 32/64 were not run through the flow.
+
+## 8. Host work is outside every cycle count: how much is it? (measured for the numpy host)
+`results/tpu/c3_host_share_135m.json` (`tools/tpu_host_share.py`, the serving benchmark's 12 requests, SmolLM2-135M): everything this implementation does **outside** the integer GEMMs (norms, rope, softmax, SiLU, quantise/dequantise, KV paging) takes a **MEASURED 1.99 s** (median of 3) for 113 generated tokens. For comparison, the same laptop runs the WHOLE model in float32 for these requests in 0.83 s. So with this host code an accelerated system could not beat the CPU alone at any accelerator clock. At the assumed 58.82 MHz the accelerator's estimated 15.0 s dominates (7.5 tokens/s accelerator-only, 6.6 if host time is added serially); host time would equal accelerator time at about 7.5x that clock. The numpy/Python host is unoptimised, so 1.99 s is far above what a tuned host needs; it is a statement about this implementation and an argument that requantisation and the vector operators belong next to the array (task C3), not a measurement of what C3 would save.
 
 ## Sources
 - [TPU v5e specifications (Google Cloud)](https://docs.cloud.google.com/tpu/docs/v5e): 393 TOPS int8, 197 TFLOPs bf16, 16 GB HBM; bandwidth 819 GB/s on one Google page and 800 GB/s on another.

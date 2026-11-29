@@ -1,0 +1,30 @@
+{
+ "bench": "e_serving_bench_135m_n8.json",
+ "runs_MEASURED": [
+  {
+   "total_s": 5.137029333971441,
+   "inside_gemm_s": 3.1285791342379525,
+   "host_outside_gemm_s": 2.0084501997334883,
+   "generated_tokens": 113
+  },
+  {
+   "total_s": 4.984495791955851,
+   "inside_gemm_s": 2.9906718565616757,
+   "host_outside_gemm_s": 1.9938239353941754,
+   "generated_tokens": 113
+  },
+  {
+   "total_s": 4.593488874961622,
+   "inside_gemm_s": 2.6747113502351567,
+   "host_outside_gemm_s": 1.9187775247264653,
+   "generated_tokens": 113
+  }
+ ],
+ "host_outside_gemm_s_median": 1.9938239353941754,
+ "generated_tokens": 113,
+ "ESTIMATE_accelerator_s_at_the_bench_clock": 15.019973138388304,
+ "ESTIMATE_tokens_per_s_accelerator_only": 7.523315718268009,
+ "ESTIMATE_tokens_per_s_if_host_work_is_serialised_with_the_accelerator": 6.641668494690588,
+ "ESTIMATE_clock_multiple_at_which_host_time_equals_accelerator_time": 7.533249486955769,
+ "caveat": "numpy/Python host, unoptimised; timing on a shared laptop (a physical-design run may have been using one core)"
+}
