@@ -1,0 +1,99 @@
+{
+ "kind": "ESTIMATE (nextpnr-ecp5 timing model, out of context, never run on hardware)",
+ "version": "v14",
+ "N": 8,
+ "top": "tpu_array",
+ "device": "LFE5U-85k",
+ "package": "CABGA381",
+ "speed_grade": "6",
+ "target_mhz": 100.0,
+ "mmax": null,
+ "ktmax": null,
+ "tool_versions": [
+  "Yosys 0.71 (git sha1 b4c586fd3, Release, Clang /workspace/YoWASP/yosys/wasi-sdk-33.0-x86_64-linux/share/cmake/../..//bin/clang++ 22.1.0)",
+  "\"yowasp-nextpnr-ecp5\" -- Next Generation Place and Route (Version nextpnr-0.11.1)"
+ ],
+ "seeds": [
+  {
+   "seed": 1,
+   "returncode": 0,
+   "fmax_mhz": 88.02,
+   "utilisation_used_of_available": {
+    "DP16KD": [
+     0,
+     208
+    ],
+    "MULT18X18D": [
+     64,
+     156
+    ],
+    "TRELLIS_FF": [
+     4780,
+     83640
+    ],
+    "TRELLIS_COMB": [
+     1956,
+     83640
+    ],
+    "TRELLIS_RAMW": [
+     0,
+     10455
+    ]
+   }
+  },
+  {
+   "seed": 2,
+   "returncode": 0,
+   "fmax_mhz": 89.67,
+   "utilisation_used_of_available": {
+    "DP16KD": [
+     0,
+     208
+    ],
+    "MULT18X18D": [
+     64,
+     156
+    ],
+    "TRELLIS_FF": [
+     4780,
+     83640
+    ],
+    "TRELLIS_COMB": [
+     1956,
+     83640
+    ],
+    "TRELLIS_RAMW": [
+     0,
+     10455
+    ]
+   }
+  },
+  {
+   "seed": 3,
+   "returncode": 0,
+   "fmax_mhz": 92.74,
+   "utilisation_used_of_available": {
+    "DP16KD": [
+     0,
+     208
+    ],
+    "MULT18X18D": [
+     64,
+     156
+    ],
+    "TRELLIS_FF": [
+     4780,
+     83640
+    ],
+    "TRELLIS_COMB": [
+     1956,
+     83640
+    ],
+    "TRELLIS_RAMW": [
+     0,
+     10455
+    ]
+   }
+  }
+ ]
+}
