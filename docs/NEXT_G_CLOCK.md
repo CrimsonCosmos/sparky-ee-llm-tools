@@ -21,3 +21,19 @@ design with a full post-route 9-corner flow. Baseline and candidate always use t
 - Post-route, same recipe (`results/tpu/v18_core_n8_flow_10ns_delay0.json`): v18 reg-to-reg setup worst -2.893 ns at max_ss, so about 12.9 ns. Not signed off: 33 input-port hold violations at the ss corners (worst -0.518), 27189 max-slew, 19 max-cap, 306 max-fanout violations. Reg-to-reg hold clean in 9 corners. DRC, LVS, XOR, antenna 0. Independent re-runs NOT RUN.
 - v10, same recipe: stopped at global routing with congestion (GRT-0116), `results/tpu/v10_core_n8_flow_10ns_delay0_grt_congested.json`. A rerun with `GRT_ALLOW_CONGESTION` true was started and interrupted at the user's request; NO v10 post-route number exists, so NO speed-up is claimed (G2).
 - Open: finish the v10 run; test `RUN_POST_GRT_DESIGN_REPAIR` / `RUN_POST_GRT_RESIZER_TIMING` (both false by default) on both versions; worst post-route paths are high-fanout control enables (`u.a_valid`, `u.run`, `u.s1_l`, `u.s1_f`) through long buffer chains, which suggests replicating those registers in RTL. Clock gains become wall-clock gains only if memory bytes per cycle scale with the clock.
+
+## Result: v18 vs v10, post-route, same recipe (2026-12-01)
+
+Core N=8 (MMAX=4, KTMAX=2), 10 ns target, util 35 %, `SYNTH_STRATEGY DELAY 0`, nom/max/min x ss/tt/ff corners. Period = 10 ns - worst reg-to-reg setup slack over 9 corners (max_ss):
+
+| version | worst r2r setup | period | area (um2) | power est. (W, vectorless) | hold r2r | port hold violations | slew viol. |
+|---|---|---|---|---|---|---|---|
+| v10 | -5.071 | 15.07 ns | 951,646 | 0.214 | +0.067 clean | 152 (worst -0.754) | 17,786 |
+| v18 | -2.893 | 12.89 ns | 959,305 | 0.115 | +0.230 clean | 33 (worst -0.518) | 27,189 |
+
+- Clock speed-up, RTL only: 15.07 / 12.89 = **1.17x**. Cycles: decode 8,439,830 (v10) vs 8,440,432 (v18) per token, +0.007 %, measured at N=16 (the co-sim size; the physical core is N=8, so this is not the identical workload). Net speed-up about 1.17x.
+- v10 needed `GRT_ALLOW_CONGESTION=true` (global routing congested without it, `v10_core_n8_flow_10ns_delay0_grt_congested.json`); v18 did not. This is the only recipe difference.
+- Neither run is signed off (port hold at the ss corners, slew/cap/fanout violations); independent re-runs NOT RUN. Area +0.8 %.
+- Projection, not measured: this is wall-clock speed only if memory bytes per cycle scale with the clock; decode is near the memory roofline.
+- Older signed-recipe v10 at 17 ns (util 30 %, setup margin 2.4) was about 16.8 ns; that recipe differs, so it is not part of the speed-up.
+- Power numbers are vectorless estimates from the flow and vary between runs; do not read the 2x gap as a measurement.
