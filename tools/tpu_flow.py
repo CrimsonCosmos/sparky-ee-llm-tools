@@ -45,11 +45,12 @@ endmodule
 spec = SiliconSpec(design_name=top, verilog_files=files, clock_port="clk", clock_period_ns=clk, pdk="sky130A", core_utilization_pct=util, reset_port="rst_n", reset_active_low=True,
                    extra={"USE_SLANG": True, **json.loads(os.environ.get("TPU_FLOW_EXTRA", "{}")), **({"PNR_CORNERS": pnr_corners} if pnr_corners else {}), **({"PL_RESIZER_SETUP_SLACK_MARGIN": setup_margin, "GRT_RESIZER_SETUP_SLACK_MARGIN": setup_margin} if setup_margin is not None else {}), **({"PL_RESIZER_HOLD_SLACK_MARGIN": hold_margin, "GRT_RESIZER_HOLD_SLACK_MARGIN": hold_margin} if hold_margin is not None else {})})
 t = time.time()
-r = flow.run_flow(spec, work, tag=f"{version}_n{n}", timeout=int(os.environ.get("TPU_FLOW_TIMEOUT_S", 6 * 3600)))
+stop = os.environ.get("TPU_FLOW_TO")                  # stop after this LibreLane step: a fast placement-level ESTIMATE (no routing, no sign-off)
+r = flow.run_flow(spec, work, tag=f"{version}_n{n}", timeout=int(os.environ.get("TPU_FLOW_TIMEOUT_S", 6 * 3600)), extra_args=["--to", stop] if stop else None)
 KEEP = ("timing__", "design__", "power__", "antenna__", "route__drc_errors", "route__wirelength", "magic__", "klayout__", "lvs__", "clock__", "flow__")
 out = {"version": version, "N": n, "top": top, "clock_ns": clk, "core_utilization_pct": util, "hold_margin_ns": hold_margin, "setup_margin_ns": setup_margin, "pnr_corners": pnr_corners,
        "extra": json.loads(os.environ.get("TPU_FLOW_EXTRA", "{}")), "mmax": os.environ.get("TPU_MMAX"), "ktmax": os.environ.get("TPU_KTMAX"),
-       "flow_ok": r.ok, "seconds": round(time.time() - t), "failed_step": r.failed_step, "errors": r.errors}
+       "stopped_after": stop, "flow_ok": r.ok and not stop, "seconds": round(time.time() - t), "failed_step": r.failed_step, "errors": r.errors}
 print("flow ok:", r.ok, f"{time.time() - t:.0f} s", r.failed_step or "", r.errors[:2])
 # ALL metrics the run reported are saved, passing or not. A flow that stops early has no final/metrics.json: then the newest per-step state is used and labelled as partial.
 metrics = dict(r.metrics)
@@ -67,7 +68,7 @@ for k, v in metrics.items():
         if name in ("timing__setup__ws", "timing__hold__ws", "timing__setup__tns", "timing__hold__tns", "design__max_slew_violation__count", "design__max_cap_violation__count"):
             corners.setdefault(corner, {})[name.split("__", 1)[1]] = v
 out["corners"] = corners
-if r.ok:
+if r.ok and not stop:
     out["signoff"] = []
     for v in signoff.signoff(r):
         print(f"{v.check:28s} {v.status:8s} {v.source:10s} {v.detail[:100]}")

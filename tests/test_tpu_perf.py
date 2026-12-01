@@ -8,7 +8,7 @@ pytestmark = pytest.mark.skipif(not toolchain.which("verilator"), reason="NOT RU
 N, MMAX, KTMAX = 8, 64, 8
 
 
-@pytest.mark.parametrize("version", ["v3", "v4", "v5", "v6", "v9", "v10", "v14"])
+@pytest.mark.parametrize("version", ["v3", "v4", "v5", "v6", "v9", "v10", "v14", "v17"])
 def test_model_equals_rtl(version, tmp_path):
     exe = rtl.build_harness(version, N, MMAX, KTMAX, tmp_path)
     rng = np.random.default_rng(7)

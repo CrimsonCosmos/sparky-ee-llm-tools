@@ -40,7 +40,7 @@ endmodule
 """)
 env = toolchain.env()
 booth = "-booth" if "booth" in sys.argv else ""
-files = f"{hw.parent}/v13_fp32_add_p.v" if fpadd else f"{hw.parent}/v13_ring_allreduce.v {hw.parent}/v13_fp32_add_p.v" if ring else f"{hw}/tpu_pe.v {hw}/tpu_array.v {hw}/tpu_core.v"
+files = f"{hw.parent}/v13_fp32_add_p.v" if fpadd else f"{hw.parent}/v13_ring_allreduce.v {hw.parent}/v13_fp32_add_p.v" if ring else " ".join(str(f) for f in sorted(hw.glob("*.v")) if f.name != "tpu_multi.v")
 ys = f"""read_verilog -sv {files} {d}/wrap.v
 hierarchy -top top
 synth -flatten -top top {booth}
