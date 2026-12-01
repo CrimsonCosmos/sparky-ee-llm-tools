@@ -45,11 +45,11 @@ def two_bank_span(c: Core, m: int, tiles: int) -> int:
 
 def core_for(version: str, **kw) -> Core:
     """The schedule parameters of an RTL version (v3 onwards; each entry is checked cycle-exact by tests/test_tpu_perf.py): v3 array latency 2n-1; v3-v5 one hand-over bubble; v6+ none;
-    v10+ one more cycle for the pipelined accumulator; v17 one more for the two-stage multiplier."""
+    v10+ one more cycle for the pipelined accumulator; v17 one more for the two-stage multiplier, v18 one more for registered multiplier operands."""
     v = int(version.lstrip("v"))
     if v < 3:
         raise ValueError("the closed-form model covers v3 onwards")
-    return Core(array_lat_extra=-1 if v == 3 else (2 if v >= 17 else 1 if v >= 10 else 0), bubble=1 if v <= 5 else 0, banks=2 if v == 15 else 1, **kw)
+    return Core(array_lat_extra=-1 if v == 3 else (3 if v >= 18 else 2 if v == 17 else 1 if v >= 10 else 0), bubble=1 if v <= 5 else 0, banks=2 if v == 15 else 1, **kw)
 
 
 def _two_bank_span_by_beat(c: Core, m: int, tiles: int, beats_per_tile: int) -> int:

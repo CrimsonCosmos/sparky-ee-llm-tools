@@ -119,6 +119,10 @@ int main() {
       d->mem_req_ready = nready; d->mem_rvalid = nrvalid; if (nrvalid) setb(d->mem_rdata, beat, NN * RR); d->eval();
       if (cycles > 2000000000LL) return 4;
     }
+#if HAS_RREADY
+    d->eval();
+    if (d->mem_rready) { fprintf(stderr, "fetch engine still waiting for weights after cmd_done (tile count wrong)\n"); return 6; }      // every requested beat has arrived: it must have stopped
+#endif
     want *= ng;
     if (got != want) { fprintf(stderr, "outputs %ld != %ld\n", got, want); return 5; }
     fwrite(&cycles, 8, 1, stdout); fwrite(out.data(), 4, out.size(), stdout); fflush(stdout);
