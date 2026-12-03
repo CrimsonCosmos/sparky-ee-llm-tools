@@ -8,7 +8,7 @@ pytestmark = pytest.mark.skipif(not toolchain.which("verilator"), reason="NOT RU
 N, MMAX, KTMAX = 8, 16, 4
 
 
-VERSIONS = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v9", "v10", "v14", "v17", "v18"]
+VERSIONS = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v9", "v10", "v14", "v17", "v18", "v19"]
 
 
 @pytest.fixture(scope="module", params=["v1"])      # the SystemVerilog testbench lays tiles out in v1 (reverse-row) order; every later version is tested through the C++ harness (hsim)
@@ -105,7 +105,7 @@ def test_multi_core_bit_exact_and_model(version, cores, tmp_path):
             s.close()
 
 
-@pytest.mark.parametrize("version", ["v10", "v14", "v17", "v18"])
+@pytest.mark.parametrize("version", ["v10", "v14", "v17", "v18", "v19"])
 @pytest.mark.parametrize("gk", [1, 2, 3, 5])
 def test_k_group_partial_sums_v9(gk, version, tmp_path):
     """v9: with K-groups the core returns one exact int32 partial sum per group of gk K-tiles; their sum is the full GEMM, each equals numpy's partial matmul."""
@@ -144,7 +144,7 @@ def test_multi_core_k_groups_v9(tmp_path):
         s.close()
 
 
-@pytest.mark.parametrize("version", ["v10", "v17", "v18"])
+@pytest.mark.parametrize("version", ["v10", "v17", "v18", "v19"])
 def test_every_int8_product_pair(version, tmp_path):
     """All 65,536 (activation, weight) pairs through the array (K=1, so every output IS one product): the split multiplier of v17 must be exact for each of them."""
     s = rtl.Sim(rtl.build_harness(version, N, MMAX, KTMAX, tmp_path), MMAX)
@@ -156,7 +156,7 @@ def test_every_int8_product_pair(version, tmp_path):
     assert np.array_equal(c, np.outer(v.astype(np.int32), v.astype(np.int32)))
 
 
-@pytest.mark.parametrize("version", ["v17", "v18"])
+@pytest.mark.parametrize("version", ["v17", "v18", "v19"])
 def test_two_cycle_limits_borrow_across_16_bits(version, tmp_path):
     """Commands whose tile count and output count are exact multiples of 65536 need the borrow into the upper half of the registered "limit - 1" values."""
     s = rtl.Sim(rtl.build_harness(version, 2, 1, 1, tmp_path), 1)

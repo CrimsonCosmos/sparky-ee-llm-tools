@@ -37,3 +37,7 @@ Core N=8 (MMAX=4, KTMAX=2), 10 ns target, util 35 %, `SYNTH_STRATEGY DELAY 0`, n
 - Projection, not measured: this is wall-clock speed only if memory bytes per cycle scale with the clock; decode is near the memory roofline.
 - Older signed-recipe v10 at 17 ns (util 30 %, setup margin 2.4) was about 16.8 ns; that recipe differs, so it is not part of the speed-up.
 - Power numbers are vectorless estimates from the flow and vary between runs; do not read the 2x gap as a measurement.
+
+## v19: split the high-fan-out control paths (criteria written before the run, 2026-12-02)
+
+Post-route v18 is limited by control flip-flops driving many loads: activation-buffer address (`a_valid`, `row_last`), the `run` flag, accumulator write-enable/clear (`s1_*`). v19 copies or pre-registers these per lane. Success: G1 with cycle counts IDENTICAL to v18; a speed claim only from a post-route run with the same recipe as the v18 run it is compared with (DELAY 0 + post-GRT repair + allow congestion, `..._grtrepair.json`, r2r -2.193). Cell exclusion (`EXTRA_EXCLUDED_CELLS`) is not part of the recipe: two single runs gave -1.96 and -2.72.
