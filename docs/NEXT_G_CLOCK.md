@@ -62,3 +62,11 @@ Core N=8, MMAX=4, KTMAX=2, 10 ns target, DELAY 0 + post-GRT repair + allow conge
 - v19 over v18: **1.08x** clock, cycles identical. v19 over v10: **1.16x** clock, cycles +0.007 % (N=16 co-sim; the routed core is N=8). v18 over v10 is only 1.07x with this recipe (1.17x with the earlier recipe without repair), so ratios depend on the recipe.
 - Confidence: one run per cell. Recipe perturbations on one RTL have moved the result by 0.15 to 0.7 ns, so the 0.94 ns v19-v18 gap is not far above that scatter.
 - None signed off: input-port hold, slew, cap and fanout violations; DRC/LVS/XOR/antenna 0; independent re-runs NOT RUN. Memory bandwidth per cycle must scale with the clock for the gain to be wall-clock.
+
+### v20 (2026-12-03): no measured gain
+
+- v20 moved the accumulator clear into the RAM read register (`tpu_ram` port `rclr`), registered the end-of-tile compare and loads the request address every cycle. RTL tests (198 pass) and co-sim: bit-exact, cycles identical to v19 (`results/tpu/v20_cosim_135m_g160.json`).
+- Same recipe post-route (`results/tpu/v20_core_n8_flow_10ns_delay0_grtrepair_hier.json`): reg-to-reg setup -1.118 ns against v19's -1.106, i.e. 11.12 vs 11.11 ns. **No speed-up.**
+- Why: the next limiter is just as long: the accumulator's write-enable / write-address registers drive the write muxes of the flip-flop RAM. An SRAM macro has no such muxes, so further tuning of these paths would optimise an artifact of the flop buffers.
+- SRAM macros in the installed PDK (`sky130_sram_macros`): the three OpenRAM-named macros ship a TT 1.8 V 25 C `.lib` only; `sram_1rw1r_32_256_8_sky130` also has FF and SS at 1.8 V 25 C. None covers ss 100 C 1.6 V, so a core with macros cannot be timed at the corner used here without new characterisation. The smallest of them is far deeper than the N=8 MMAX=4 buffers (about 0.17-0.28 mm2 each).
+- `rclr` has no equivalent on these macros; a wrapper would have to register it and mask the output.
