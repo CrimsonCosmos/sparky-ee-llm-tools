@@ -48,3 +48,17 @@ Post-route v18 is limited by control flip-flops driving many loads: activation-b
 - Valid run (`..._grtrepair_hier.json`): reg-to-reg setup worst -1.106 ns at max_ss (about 11.1 ns period). Worse than v18 `grtrepair` on input-port hold (worst -0.800 vs -0.378 ns, 104 vs 18 at max_ss). Whole-core setup worst -1.546 ns is an input-port path (rst_n). Not signed off.
 - No v19-over-v18 speed claim yet: that v18 run lacked `--keep-hierarchy`. v18 and v10 are being rerun with the identical recipe.
 - Worst reg-to-reg paths now: inside accumulator bank 3 (s1_f through a slow buffer chain and adder logic), `f_more` to `row`/lane pointers, fetch run flag to outputs.
+
+## Result: v10, v18, v19 with the identical final recipe (2026-12-03)
+
+Core N=8, MMAX=4, KTMAX=2, 10 ns target, DELAY 0 + post-GRT repair + allow congestion + `--keep-hierarchy`. Records: `results/tpu/*_grtrepair_hier.json`.
+
+| RTL | r2r setup worst (max_ss) | period | stdcell area um2 | r2r hold | all-path hold worst | max-slew viol. |
+|---|---|---|---|---|---|---|
+| v10 | -2.889 | 12.89 ns | 971,771 | +0.121 clean | -0.727 | 7,953 |
+| v18 | -2.043 | 12.04 ns | 961,756 | +0.080 clean | -0.526 | 10,817 |
+| v19 | -1.106 | 11.11 ns | 967,957 | +0.370 clean | -0.800 | 10,980 |
+
+- v19 over v18: **1.08x** clock, cycles identical. v19 over v10: **1.16x** clock, cycles +0.007 % (N=16 co-sim; the routed core is N=8). v18 over v10 is only 1.07x with this recipe (1.17x with the earlier recipe without repair), so ratios depend on the recipe.
+- Confidence: one run per cell. Recipe perturbations on one RTL have moved the result by 0.15 to 0.7 ns, so the 0.94 ns v19-v18 gap is not far above that scatter.
+- None signed off: input-port hold, slew, cap and fanout violations; DRC/LVS/XOR/antenna 0; independent re-runs NOT RUN. Memory bandwidth per cycle must scale with the clock for the gain to be wall-clock.
