@@ -41,3 +41,10 @@ Core N=8 (MMAX=4, KTMAX=2), 10 ns target, util 35 %, `SYNTH_STRATEGY DELAY 0`, n
 ## v19: split the high-fan-out control paths (criteria written before the run, 2026-12-02)
 
 Post-route v18 is limited by control flip-flops driving many loads: activation-buffer address (`a_valid`, `row_last`), the `run` flag, accumulator write-enable/clear (`s1_*`). v19 copies or pre-registers these per lane. Success: G1 with cycle counts IDENTICAL to v18; a speed claim only from a post-route run with the same recipe as the v18 run it is compared with (DELAY 0 + post-GRT repair + allow congestion, `..._grtrepair.json`, r2r -2.193). Cell exclusion (`EXTRA_EXCLUDED_CELLS`) is not part of the recipe: two single runs gave -1.96 and -2.72.
+
+### v19 post-route (2026-12-03)
+
+- First run (`..._grtrepair_merged.json`, r2r -2.155) was invalid: the Slang frontend flattens by default, so the `(* keep_hierarchy *)` copies were merged. `SLANG_ARGUMENTS ["--keep-hierarchy"]` keeps them (all 12 verified in the final netlist). `tools/tpu_flow.py` now refuses to run marked RTL without that flag.
+- Valid run (`..._grtrepair_hier.json`): reg-to-reg setup worst -1.106 ns at max_ss (about 11.1 ns period). Worse than v18 `grtrepair` on input-port hold (worst -0.800 vs -0.378 ns, 104 vs 18 at max_ss). Whole-core setup worst -1.546 ns is an input-port path (rst_n). Not signed off.
+- No v19-over-v18 speed claim yet: that v18 run lacked `--keep-hierarchy`. v18 and v10 are being rerun with the identical recipe.
+- Worst reg-to-reg paths now: inside accumulator bank 3 (s1_f through a slow buffer chain and adder logic), `f_more` to `row`/lane pointers, fetch run flag to outputs.
