@@ -86,6 +86,43 @@ def gemm_cycles(c: Core, m: int, k: int, n_out: int, cores: int = 1) -> int:
     return total
 
 
+def queued_cycles(c: Core, cmds: list[tuple[int, int, int, bool]], done_extra: int = 1) -> int:
+    """Cycles of a command stream on the queued core (v21) in the host/memory model of hardware/tpu/tb/harness_queue.cpp: `cmds` is [(m, k, n_out, barrier)] with m <= mmax; the result runs from the
+    first activation write to the last cmd_done. Needs an integer number of cycles per memory beat (bd % bn == 0). Tested for equality with the RTL (tests/test_tpu_queue.py).
+        fill_i  = kt m activation writes, starting at max(accept_{i-1} + 1, end_{i-2} + 1 (its slot is free), done_{i-1} + 1 if barrier); the command is accepted right after
+        request = max(accept + 2, previous request + 3)
+        beat    = presented tau = bd/bn cycles after the previous one was taken (a request's first beat: no earlier than request + lat); taken once the shadow is free (after the previous swap)
+        swap_k  = max(last beat of tile k, swap_{k-1} + m of tile k-1)
+        end_i   = swap of its last tile + m;  done_i = end_i + array latency + done_extra"""
+    if c.bd % c.bn:
+        raise ValueError("the queued model needs an integer number of cycles per beat")
+    tau, latency = c.bd // c.bn, 2 * c.n + c.array_lat_extra
+    accept = -1
+    ends: list[int] = []
+    done = 0
+    request = -3
+    beat = None            # cycle the previous beat was taken
+    swap, prev_m = None, 0
+    for i, (m, k, n_out, barrier) in enumerate(cmds):
+        kt, nt = -(-k // c.n), -(-n_out // c.n)
+        start = max(accept + 1, ends[i - 2] + 1 if i >= 2 else 0, done + 1 if (barrier and i) else 0)
+        accept = start + kt * m
+        request = max(accept + 2, request + 3)
+        for t in range(kt * nt):
+            if t:
+                first = beat + tau
+            else:                                   # the request's first beat: also waits for the memory latency and for the request handshake
+                first = max((request + c.lat if beat is None else max(beat, request + c.lat)) + tau, request + 2)
+            if swap is not None:
+                first = max(first, swap + 1)
+            beat = first + (c.n - 1) * tau
+            swap = beat if swap is None else max(beat, swap + prev_m)
+            prev_m = m
+        ends.append(swap + m)
+        done = ends[-1] + latency + done_extra
+    return done
+
+
 def workload_gemms(layers: int, hidden: int, heads: int, kv_heads: int, head_dim: int, ffn: int, vocab: int, m: int, ctx: int, gqa_group: bool = True) -> list[tuple[int, int, int]]:
     """GEMM list (M, K, N) of one forward step of a Llama-style model for `m` rows (tokens in prefill, sequences in batched decode) with `ctx` cached positions per sequence.
     Attention GEMMs are per sequence (rows = query heads of one KV group when gqa_group); counted once per sequence for the m rows (m sequences => m times)."""
