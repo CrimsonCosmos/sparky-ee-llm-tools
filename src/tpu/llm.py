@@ -155,6 +155,12 @@ class Llama:
     def attn_pv(self, p: np.ndarray, v: np.ndarray) -> np.ndarray:        # p [T, S], v [S, hd] -> [T, hd]
         return p @ v
 
+    def attn_out(self, x: np.ndarray, prefix: str) -> np.ndarray:         # concatenated head outputs [T, hidden], before o_proj
+        return x
+
+    def mlp_hidden(self, g: np.ndarray, u: np.ndarray, prefix: str) -> np.ndarray:        # gate and up projections -> input of down_proj
+        return silu(g) * u
+
     # --- model ---------------------------------------------------------------------------------------------------------------------------------------
     def rope(self, x: np.ndarray, pos: np.ndarray) -> np.ndarray:         # x [T, H, hd]; non-interleaved (rotate_half) as in HF Llama
         ang = pos[:, None].astype(np.float32) * self.inv_freq[None, :]
@@ -171,45 +177,52 @@ class Llama:
         cache[layer]["k"] = np.concatenate([cache[layer]["k"], k]); cache[layer]["v"] = np.concatenate([cache[layer]["v"], v])
         return cache[layer]["k"], cache[layer]["v"]
 
+    def block(self, x: np.ndarray, L: int, pos: np.ndarray, cache=None) -> np.ndarray:
+        """Decoder layer L applied to x [T, hidden] at positions pos [T]."""
+        c = self.cfg
+        T = len(pos)
+        rep = c.heads // c.kv_heads
+        p = f"model.layers.{L}."
+        h = rmsnorm(x, self.w[p + "input_layernorm.weight"], c.eps)
+        q, k, v = self.linear_multi(h, [p + "self_attn.q_proj.weight", p + "self_attn.k_proj.weight", p + "self_attn.v_proj.weight"])
+        q, k, v = q.reshape(T, c.heads, c.head_dim), k.reshape(T, c.kv_heads, c.head_dim), v.reshape(T, c.kv_heads, c.head_dim)
+        q, k = self.rope(q, pos), self.rope(k, pos)
+        if cache is not None:
+            K, V = self.kv_extend(cache, L, k, v)
+        else:
+            K, V = k, v
+        S = K.shape[0]
+        mask = (np.arange(S)[None, :] > (pos[:, None]))                # key index > query position -> masked
+        out = np.zeros((T, c.heads, c.head_dim), np.float32)
+        if self.group_attn:                                           # GQA: the `rep` query heads sharing one KV head become extra ROWS of a single GEMM (K / V stream once, not rep times)
+            for g in range(c.kv_heads):
+                hs = list(range(g * rep, (g + 1) * rep))
+                qg = np.concatenate([q[:, h] for h in hs], axis=0)          # [rep*T, hd]
+                sc = self.attn_qk(qg, K[:, g]) / np.sqrt(c.head_dim)
+                sc = np.where(np.tile(mask, (rep, 1)), -1e30, sc)
+                o = self.attn_pv(softmax(sc).astype(np.float32), V[:, g])   # [rep*T, hd]
+                for i, h in enumerate(hs):
+                    out[:, h] = o[i * T:(i + 1) * T]
+        else:
+            for hh in range(c.heads):
+                g = hh // rep
+                sc = self.attn_qk(q[:, hh], K[:, g]) / np.sqrt(c.head_dim)
+                sc = np.where(mask, -1e30, sc)
+                out[:, hh] = self.attn_pv(softmax(sc).astype(np.float32), V[:, g])
+        x = x + self.linear(self.attn_out(out.reshape(T, c.hidden), p), p + "self_attn.o_proj.weight")
+        h = rmsnorm(x, self.w[p + "post_attention_layernorm.weight"], c.eps)
+        g, u = self.linear_multi(h, [p + "mlp.gate_proj.weight", p + "mlp.up_proj.weight"])
+        x = x + self.linear(self.mlp_hidden(g, u, p), p + "mlp.down_proj.weight")
+        return x
+
     def forward(self, tokens: np.ndarray, cache=None, start: int = 0) -> np.ndarray:
         """Logits for `tokens` [T] appended after `start` cached positions. Returns [T, vocab]."""
         c = self.cfg
         T = len(tokens)
         pos = np.arange(start, start + T)
         x = self.w["model.embed_tokens.weight"][tokens].astype(np.float32)
-        rep = c.heads // c.kv_heads
         for L in range(c.layers):
-            p = f"model.layers.{L}."
-            h = rmsnorm(x, self.w[p + "input_layernorm.weight"], c.eps)
-            q, k, v = self.linear_multi(h, [p + "self_attn.q_proj.weight", p + "self_attn.k_proj.weight", p + "self_attn.v_proj.weight"])
-            q, k, v = q.reshape(T, c.heads, c.head_dim), k.reshape(T, c.kv_heads, c.head_dim), v.reshape(T, c.kv_heads, c.head_dim)
-            q, k = self.rope(q, pos), self.rope(k, pos)
-            if cache is not None:
-                K, V = self.kv_extend(cache, L, k, v)
-            else:
-                K, V = k, v
-            S = K.shape[0]
-            mask = (np.arange(S)[None, :] > (pos[:, None]))                # key index > query position -> masked
-            out = np.zeros((T, c.heads, c.head_dim), np.float32)
-            if self.group_attn:                                           # GQA: the `rep` query heads sharing one KV head become extra ROWS of a single GEMM (K / V stream once, not rep times)
-                for g in range(c.kv_heads):
-                    hs = list(range(g * rep, (g + 1) * rep))
-                    qg = np.concatenate([q[:, h] for h in hs], axis=0)          # [rep*T, hd]
-                    sc = self.attn_qk(qg, K[:, g]) / np.sqrt(c.head_dim)
-                    sc = np.where(np.tile(mask, (rep, 1)), -1e30, sc)
-                    o = self.attn_pv(softmax(sc).astype(np.float32), V[:, g])   # [rep*T, hd]
-                    for i, h in enumerate(hs):
-                        out[:, h] = o[i * T:(i + 1) * T]
-            else:
-                for hh in range(c.heads):
-                    g = hh // rep
-                    sc = self.attn_qk(q[:, hh], K[:, g]) / np.sqrt(c.head_dim)
-                    sc = np.where(mask, -1e30, sc)
-                    out[:, hh] = self.attn_pv(softmax(sc).astype(np.float32), V[:, g])
-            x = x + self.linear(out.reshape(T, c.hidden), p + "self_attn.o_proj.weight")
-            h = rmsnorm(x, self.w[p + "post_attention_layernorm.weight"], c.eps)
-            g, u = self.linear_multi(h, [p + "mlp.gate_proj.weight", p + "mlp.up_proj.weight"])
-            x = x + self.linear(silu(g) * u, p + "mlp.down_proj.weight")
+            x = self.block(x, L, pos, cache)
         x = rmsnorm(x, self.w["model.norm.weight"], c.eps)
         return self.linear(x, "lm_head.weight" if "lm_head.weight" in self.w else "model.embed_tokens.weight")
 
@@ -234,10 +247,10 @@ class Llama:
                     g = hh // rep
                     sc = self.attn_qk(qb[:, hh], K[:, g]) / np.sqrt(c.head_dim)
                     out[b, hh] = self.attn_pv(softmax(sc).astype(np.float32), V[:, g])[0]
-            x = x + self.linear(out.reshape(B, c.hidden), p + "self_attn.o_proj.weight")
+            x = x + self.linear(self.attn_out(out.reshape(B, c.hidden), p), p + "self_attn.o_proj.weight")
             h = rmsnorm(x, self.w[p + "post_attention_layernorm.weight"], c.eps)
             g, u = self.linear_multi(h, [p + "mlp.gate_proj.weight", p + "mlp.up_proj.weight"])
-            x = x + self.linear(silu(g) * u, p + "mlp.down_proj.weight")
+            x = x + self.linear(self.mlp_hidden(g, u, p), p + "mlp.down_proj.weight")
         x = rmsnorm(x, self.w["model.norm.weight"], c.eps)
         return self.linear(x, "lm_head.weight" if "lm_head.weight" in self.w else "model.embed_tokens.weight")
 

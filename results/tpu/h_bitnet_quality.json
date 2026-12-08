@@ -1,0 +1,32 @@
+{
+ "model": "bitnet-b1.58-2B-4T",
+ "text": "wikitext-2 test",
+ "tokens": 4096,
+ "window": 256,
+ "variants": {
+  "float_attn_float_head": {
+   "ppl": 25.59219283984469,
+   "change_pct": 0.0,
+   "change_pct_standard_error": 0.0,
+   "seconds": 76
+  },
+  "int8_attn": {
+   "ppl": 25.45452064848002,
+   "change_pct": -0.5379460534164382,
+   "change_pct_standard_error": 0.1372192912047698,
+   "seconds": 72
+  },
+  "int8_head": {
+   "ppl": 25.647125795136454,
+   "change_pct": 0.21464731699831763,
+   "change_pct_standard_error": 0.08779195037734769,
+   "seconds": 92
+  },
+  "int8_attn_int8_head": {
+   "ppl": 25.493592530322115,
+   "change_pct": -0.38527495529442346,
+   "change_pct_standard_error": 0.15021974407980224,
+   "seconds": 123
+  }
+ }
+}

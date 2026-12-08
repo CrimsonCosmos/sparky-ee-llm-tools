@@ -21,6 +21,9 @@ hidden 2560, 30 layers, 20 heads / 5 key-value heads, FFN 6912, vocabulary 12825
 3. MEASURED in RTL simulation at the same memory bytes per cycle as v20: at least 3.5x fewer cycles than v20 on single-user ternary block GEMMs at N=16.
 4. Synthesized array area and cell count against the int8 array with the same tool and library (synthesis only; no clock claim without a routed run).
 5. The real model: a software reference checked against an independent implementation, then co-simulated. Needs the model download; until then every statement is about the matrix unit only, not about BitNet outputs.
+   - 5a (reference): `src/tpu/bitnet.py` against Transformers' modules.
+   - 5b (integer path; bar written before measuring): int8 attention (int8 key/value cache) and int8 output layer together raise perplexity by at most 2 % over the float-attention, float-output reference on the same WikiText-2 test tokens.
+   - 5c (co-simulation): every matrix product of that integer model runs on the v22 RTL and is bit-exact.
 
 ## Result so far (2026-12-07): matrix unit only, the model itself has NOT been run
 
