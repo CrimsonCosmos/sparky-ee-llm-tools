@@ -1,0 +1,22 @@
+{
+ "N": 16,
+ "corner_library": "tt_025C_1v80",
+ "kind": "pre-layout synthesis estimate (no clock tree, no buffering, no wires)",
+ "designs": {
+  "v20": {
+   "area_um2": 1276072.6048,
+   "flip_flops": 26482,
+   "area_um2_per_pe": 4984.6586125
+  },
+  "v15:4": {
+   "area_um2": 1345959.632,
+   "flip_flops": 24745,
+   "area_um2_per_pe": 5257.6548125
+  },
+  "v22": {
+   "area_um2": 550152.64,
+   "flip_flops": 15124,
+   "area_um2_per_pe": 2149.03375
+  }
+ }
+}

@@ -21,3 +21,13 @@ hidden 2560, 30 layers, 20 heads / 5 key-value heads, FFN 6912, vocabulary 12825
 3. MEASURED in RTL simulation at the same memory bytes per cycle as v20: at least 3.5x fewer cycles than v20 on single-user ternary block GEMMs at N=16.
 4. Synthesized array area and cell count against the int8 array with the same tool and library (synthesis only; no clock claim without a routed run).
 5. The real model: a software reference checked against an independent implementation, then co-simulated. Needs the model download; until then every statement is about the matrix unit only, not about BitNet outputs.
+
+## Result so far (2026-12-07): matrix unit only, the model itself has NOT been run
+
+- **1 met.** `tests/test_tpu_ternary.py`: ternary GEMMs and int8-as-digit-planes bit-exact at N=4, 8, 16 with K groups, throttled and delayed memory. With the write rule removed, or either digit-sign error, tests fail.
+- **2 met.** `perf.core_for("v22")` equals the RTL for one beat per whole number of cycles.
+- **3 met.** MEASURED in RTL simulation, N=16, 16 weight bytes per cycle on both cores, the seven block GEMMs of one BitNet layer, one row each: 4,342,040 (v20) vs 1,085,706 (v22) cycles = **4.00x** (`results/tpu/h_ternary_bench_n16.json`). MODELLED whole decode step, context 128, int8 attention and output layer included: 151.1 M vs 53.4 M cycles = **2.83x**. The int8 output layer is then 38 % of v22's step.
+- **4 met (synthesis estimate).** N=16 array, sky130 hd, no place and route (`results/tpu/h_area_n16.json`): v22 550,153 um2 and 15,124 flip-flops; v20 int8 1,276,073 um2 and 26,482; v15 int8 multi-row 1,345,960 um2. **2.3x smaller** than v20's array, with four shadow banks.
+- **5 not started:** needs the model file.
+
+Limits: v22 is built on the older v15 core, so it has none of the v17-v20 clock work or the v21 queue; it has not been routed and no clock claim is made. Activation-buffer fill and host time are excluded. Whether the output layer at int8 keeps the model's quality is unchecked.
