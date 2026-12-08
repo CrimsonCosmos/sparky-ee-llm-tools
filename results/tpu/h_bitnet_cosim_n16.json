@@ -1,0 +1,34 @@
+{
+ "model": "bitnet-b1.58-2B-4T",
+ "core": "v22",
+ "N": 16,
+ "weight_bytes_per_cycle": 16,
+ "prompt": "The capital of France is",
+ "greedy_text": " Paris. Paris",
+ "gemms": 1533,
+ "mismatching": 0,
+ "logits_identical_to_integer_numpy": true,
+ "phases": [
+  {
+   "tokens_in": 6,
+   "cached_before": 0,
+   "rtl_cycles": 79914614,
+   "abuf_fill_cycles": 384000,
+   "seconds": 186
+  },
+  {
+   "tokens_in": 1,
+   "cached_before": 6,
+   "rtl_cycles": 53179892,
+   "abuf_fill_cycles": 64000,
+   "seconds": 124
+  },
+  {
+   "tokens_in": 1,
+   "cached_before": 7,
+   "rtl_cycles": 53179892,
+   "abuf_fill_cycles": 64000,
+   "seconds": 125
+  }
+ ]
+}
