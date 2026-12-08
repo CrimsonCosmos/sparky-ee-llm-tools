@@ -107,8 +107,8 @@ class Sim:
 
     def gemm(self, x: np.ndarray, w: np.ndarray, group_tiles: int = 0) -> np.ndarray:
         """x[M,K] @ w[K,N] -> int32 [M,N]. With group_tiles > 0 (v9+ only) the core returns one partial sum per group of `group_tiles` K tiles: int32 [groups, M, N].
-        On a digit core, ternary weights (all in -1, 0, 1) take one pass; any other int8 matrix is run as four passes over its 2-bit digit planes (three unsigned, the top one signed) and shift-added."""
-        if self.digits and np.abs(w.astype(np.int16)).max(initial=0) > 1:
+        On a digit core, a matrix of signed 2-bit values (all in -2..1, which covers ternary) takes one pass; any other int8 matrix is run as four passes over its 2-bit digit planes (three unsigned, the top one signed) and shift-added."""
+        if self.digits and (w.min(initial=0) < -2 or w.max(initial=0) > 1):
             bits = np.ascontiguousarray(w, dtype=np.int8).view(np.uint8)
             total = 0
             for plane in range(4):

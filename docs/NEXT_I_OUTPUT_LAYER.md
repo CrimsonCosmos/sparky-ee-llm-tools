@@ -20,3 +20,28 @@ Reference: the float output layer on the same hidden states. A method yields a c
 5. The chosen method runs on the v22 RTL, bit-exact, and its cycles per decode step are measured there.
 
 If nothing meets 1-4, report that, with the numbers.
+
+## Result (2026-12-08): faster and closer on the top token, but criterion 3 FAILED
+
+Method (`src/tpu/head.py`): centre the output matrix, take its 1280 leading principal directions, rotate them randomly (as in RaBitQ and rotated product quantisation), store rows as 2-bit digits.
+The core does an int8 rotation GEMM and one 2-bit pass over the vocabulary; the HOST scores the best 10240 rows in int8 and the best 64 of those in float.
+Parameters were chosen on WikiText-2 validation only (`tools/tpu_head_bench.py`, `results/tpu/i_head_two_stage.json`).
+
+What did not work (validation screening, 1024 positions): int4 for the whole layer (top token 85 %), 2-bit or ternary for the whole layer (71 %, 65 %), clustering the vocabulary (needed half of it to match int8), and a first pass on principal directions WITHOUT the random rotation.
+
+| | validation (chosen on) | WikiText-2 test | Python source | bar |
+|---|---|---|---|---|
+| weight bytes vs int8 layer | 4.63x fewer | 4.63x | 4.63x | >= 4x: **met** |
+| same top token as float | 100 % | 99.98 % | 99.66 % | >= 99.5 %: **met** |
+| mean missing mass | 0.48 % | **0.80 %** | **1.53 %** | <= 0.5 %: **failed** |
+| p99 missing mass | 6.2 % | 9.7 % | 15.0 % | |
+| mean total variation vs float | 0.71 % | 1.10 % | 1.66 % | |
+| *int8 layer it replaces:* top token | 97.8 % | 97.2 % | 98.5 % | |
+| *int8 layer:* mean total variation | 1.76 % | 1.90 % | 1.16 % | |
+
+- Criterion 3 could not be met on the held-out text at this size: even a PERFECT ranking with 10240 candidates misses 0.57 % (test) and 0.85 % (code). The bar was written before these floors were known; it is not changed.
+- Against the int8 layer it replaces, the two-stage layer agrees with the float layer on the top token more often on all three sets, and is closer in total variation on WikiText but further on code.
+- **5 met.** MEASURED in RTL simulation (`results/tpu/i_head_cosim_n16.json`): 1536 matrix products bit-exact; **35.43 M cycles per decode step** against 53.18 M with the int8 layer = **1.50x**.
+  The host also reads 26.5 MB of candidate rows per token; charged at the core's 16 bytes per cycle that is 1.66 M cycles, giving **1.43x**.
+- Not counted: host compute (about 26 M int8 multiply-adds for the candidates, plus ranking 128256 scores), as for all other host work here. The greedy text of the co-simulated prompt is unchanged, which is one prompt and no more.
+- Where sampled tokens matter beyond the top few thousand (high temperature without top-p or top-k), this layer is not equivalent to the full one.

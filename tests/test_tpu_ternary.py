@@ -70,3 +70,23 @@ def test_cycle_model_equals_rtl(n, tmp_path):
                     assert abs(got - pred) <= max(2, 0.01 * got), (n, bw, lat, m, k, nn, got, pred)
         finally:
             sim.close()
+
+
+@pytest.mark.parametrize("n", [4, 16])
+def test_signed_two_bit_matrix_takes_one_pass(n, tmp_path):
+    """Weights using the whole signed digit range -2..1 (the output layer's first pass, tpu.head): exact, in the cycles of ONE pass."""
+    sim = rtl.Sim(rtl.build_harness(rtl.TERNARY, n, MMAX, KTMAX, tmp_path), MMAX, n=n, digits=True)
+    core = perf.core_for(rtl.TERNARY, n=n, mmax=MMAX)
+    rng = np.random.default_rng(n)
+    try:
+        for t in range(40):
+            m, k, nn = int(rng.integers(1, MMAX + 1)), int(rng.integers(1, n * KTMAX + 1)), int(rng.integers(1, 60))
+            x = rng.integers(-128, 128, (m, k), dtype=np.int8)
+            w = rng.integers(-2, 2, (k, nn), dtype=np.int8)
+            if t % 5 == 0:
+                x[:], w[:] = -128, -2
+            c0 = sim.cycles
+            assert np.array_equal(sim.gemm(x, w), x.astype(np.int32) @ w.astype(np.int32)), (m, k, nn)
+            assert sim.cycles - c0 == perf.gemm_cycles(core, m, k, nn), (m, k, nn)
+    finally:
+        sim.close()

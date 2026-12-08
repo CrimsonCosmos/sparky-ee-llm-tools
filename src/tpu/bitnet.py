@@ -44,6 +44,7 @@ class BitNet(llm.Llama):
         self.igemm, self.int_attn, self.int_head = igemm, int_attn, int_head
         self.log: list = []                                      # filled by the tpu.quant attention products
         self._head = None
+        self.two_stage = None                                    # a tpu.head.TwoStageHead replaces the output layer; tokens outside its candidates get probability 0
         d = Path(model_dir)
         buf = np.memmap(d / "model.safetensors", dtype=np.uint8, mode="r")
         n = int.from_bytes(bytes(buf[:8]), "little")
@@ -59,6 +60,11 @@ class BitNet(llm.Llama):
 
     def linear(self, x: np.ndarray, name: str) -> np.ndarray:
         if name not in self.ternary:                                 # the output layer (tied embedding)
+            if self.two_stage is not None:
+                cand, logits = self.two_stage(x.astype(np.float32))
+                out = np.full((len(x), self.cfg.vocab), -1e30, np.float32)
+                np.put_along_axis(out, cand, logits, 1)
+                return out
             if not self.int_head:
                 return x @ self.w[name].T
             if self._head is None:
