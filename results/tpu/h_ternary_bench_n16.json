@@ -1,0 +1,86 @@
+{
+ "N": 16,
+ "ctx": 128,
+ "model": "bitnet-b1.58-2B-4T shapes",
+ "operands": "random (activations int8, block weights ternary)",
+ "measured_layer": {
+  "q": {
+   "k": 2560,
+   "n_out": 2560,
+   "v20": 409640,
+   "v20_model_exact": true,
+   "v22": 102438,
+   "v22_model_exact": true
+  },
+  "k": {
+   "k": 2560,
+   "n_out": 640,
+   "v20": 102440,
+   "v20_model_exact": true,
+   "v22": 25638,
+   "v22_model_exact": true
+  },
+  "v": {
+   "k": 2560,
+   "n_out": 640,
+   "v20": 102440,
+   "v20_model_exact": true,
+   "v22": 25638,
+   "v22_model_exact": true
+  },
+  "o": {
+   "k": 2560,
+   "n_out": 2560,
+   "v20": 409640,
+   "v20_model_exact": true,
+   "v22": 102438,
+   "v22_model_exact": true
+  },
+  "gate": {
+   "k": 2560,
+   "n_out": 6912,
+   "v20": 1105960,
+   "v20_model_exact": true,
+   "v22": 276518,
+   "v22_model_exact": true
+  },
+  "up": {
+   "k": 2560,
+   "n_out": 6912,
+   "v20": 1105960,
+   "v20_model_exact": true,
+   "v22": 276518,
+   "v22_model_exact": true
+  },
+  "down": {
+   "k": 6912,
+   "n_out": 2560,
+   "v20": 1105960,
+   "v20_model_exact": true,
+   "v22": 276518,
+   "v22_model_exact": true
+  }
+ },
+ "bytes_per_cycle": 16,
+ "results_mismatching": 0,
+ "layer_blocks_cycles": {
+  "v20": 4342040,
+  "v22": 1085706
+ },
+ "layer_blocks_speedup_measured": 3.9992778892259966,
+ "decode_step_cycles_modelled": {
+  "v20": {
+   "blocks": 130261200,
+   "attention": 320100,
+   "output_layer": 20521000,
+   "total": 151102300
+  },
+  "v22": {
+   "blocks": 32571180,
+   "attention": 356400,
+   "output_layer": 20521112,
+   "total": 53448692
+  }
+ },
+ "decode_step_speedup_modelled": 2.8270532794329184
+}
