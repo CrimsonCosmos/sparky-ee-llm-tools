@@ -129,6 +129,56 @@ class Sim:
         self.p.wait(timeout=30)
 
 
+def build_queue_harness(version: str, n: int, mmax: int, ktmax: int, workdir: Path) -> Path:
+    """Compile the command-stream harness (hardware/tpu/tb/harness_queue.cpp) around hardware/tpu/<version>/tpu_core (v10+ port list)."""
+    vl = toolchain.which("verilator")
+    if not vl:
+        raise RuntimeError("NOT RUN: verilator not available")
+    workdir.mkdir(parents=True, exist_ok=True)
+    srcs = [str(p) for p in sorted((HW / version).glob("*.v"))]
+    cmd = [vl, "--cc", "--exe", "--build", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--top-module", "tpu_core", f"-GN={n}", f"-GMMAX={mmax}", f"-GKTMAX={ktmax}", "-O3",
+           "-CFLAGS", f"-DNN={n} -DMMAXV={mmax} -DKTMAXV={ktmax} -O2", "--Mdir", str(workdir / "qobj"), "-o", "harness_queue", *srcs, str(HW / "tb" / "harness_queue.cpp")]
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=workdir, env=toolchain.env())
+    if r.returncode:
+        raise RuntimeError("verilator queue harness build failed:\n" + (r.stderr + r.stdout)[-3000:])
+    return workdir / "qobj" / "harness_queue"
+
+
+class QueueSim:
+    """Persistent command-stream simulator. `run(cmds)` takes [(x[M,K], w[K,N], group_tiles, barrier)] with M <= mmax and returns ([int32 [groups,M,N] per command], cycles)."""
+
+    def __init__(self, exe: Path, n: int, bw: tuple[int, int] = (1, 1), lat: int = 0):
+        self.p = subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.n, self.bw, self.lat = n, bw, lat
+
+    def run(self, cmds):
+        buf = [np.array([len(cmds), self.bw[0], self.bw[1], self.lat, 0, 0, 0, 0], np.int32).tobytes()]
+        shapes = []
+        for x, w, gk, barrier in cmds:
+            m, k = x.shape
+            n = w.shape[1]
+            kt = -(-k // self.n)
+            shapes.append((-(-kt // gk) if gk else 1, m, n))
+            buf += [np.array([m, k, n, gk, int(barrier)], np.int32).tobytes(), np.ascontiguousarray(x, np.int8).tobytes(), np.ascontiguousarray(w, np.int8).tobytes()]
+        # one command list is answered only after it has been read completely, so writing it all before reading cannot deadlock
+        self.p.stdin.write(b"".join(buf))
+        self.p.stdin.flush()
+        head = self.p.stdout.read(8)
+        if len(head) != 8:
+            raise RuntimeError("queue harness failed: " + self.p.stderr.read().decode(errors="replace")[-1000:])
+        cycles = int(np.frombuffer(head, np.int64)[0])
+        outs = [np.frombuffer(self.p.stdout.read(4 * g * m * n), np.int32).reshape(g, m, n) for g, m, n in shapes]
+        return outs, cycles
+
+    def close(self):
+        try:
+            self.p.stdin.write(np.array([-1, 0, 0, 0, 0, 0, 0, 0], np.int32).tobytes())
+            self.p.stdin.close()
+        except OSError:                                       # the harness already exited with an error: nothing to tell it
+            pass
+        self.p.wait(timeout=30)
+
+
 def build_multi(version: str, n: int, mmax: int, ktmax: int, k: int, workdir: Path) -> Path:
     """Compile the K-core harness (hardware/tpu/tb/harness_multi.cpp) around hardware/tpu/<version>/tpu_multi."""
     vl = toolchain.which("verilator")
