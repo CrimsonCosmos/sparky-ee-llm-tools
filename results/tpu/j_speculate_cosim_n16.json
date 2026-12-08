@@ -1,0 +1,237 @@
+{
+ "core": "v22",
+ "N": 16,
+ "request": 3,
+ "prompt_tokens": 182,
+ "n_min": 1,
+ "g": 3,
+ "speculative": {
+  "tokens": [
+   40914,
+   11,
+   1618,
+   374,
+   279,
+   734,
+   449,
+   3779,
+   955,
+   31743,
+   323,
+   4733,
+   19107,
+   1473,
+   74694,
+   12958
+  ],
+  "steps": [
+   {
+    "tokens_fed": 1,
+    "cached_before": 182,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 4,
+    "cached_before": 183,
+    "rtl_cycles": 37234335,
+    "model_cycles": 37234335
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 184,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 4,
+    "cached_before": 185,
+    "rtl_cycles": 37234335,
+    "model_cycles": 37234335
+   },
+   {
+    "tokens_fed": 4,
+    "cached_before": 186,
+    "rtl_cycles": 37234335,
+    "model_cycles": 37234335
+   },
+   {
+    "tokens_fed": 4,
+    "cached_before": 187,
+    "rtl_cycles": 37234335,
+    "model_cycles": 37234335
+   },
+   {
+    "tokens_fed": 4,
+    "cached_before": 188,
+    "rtl_cycles": 37234335,
+    "model_cycles": 37234335
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 189,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 4,
+    "cached_before": 190,
+    "rtl_cycles": 37387935,
+    "model_cycles": 37387935
+   },
+   {
+    "tokens_fed": 4,
+    "cached_before": 192,
+    "rtl_cycles": 37387935,
+    "model_cycles": 37387935
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 193,
+    "rtl_cycles": 35889690,
+    "model_cycles": 35889690
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 194,
+    "rtl_cycles": 35889690,
+    "model_cycles": 35889690
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 195,
+    "rtl_cycles": 35889690,
+    "model_cycles": 35889690
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 196,
+    "rtl_cycles": 35889690,
+    "model_cycles": 35889690
+   }
+  ],
+  "rtl_cycles": 512060175,
+  "host_candidate_cycles_charged": 58060800
+ },
+ "plain": {
+  "tokens": [
+   40914,
+   11,
+   1618,
+   374,
+   279,
+   734,
+   449,
+   3779,
+   955,
+   31743,
+   323,
+   4733,
+   19107,
+   1473,
+   74694,
+   12958
+  ],
+  "steps": [
+   {
+    "tokens_fed": 1,
+    "cached_before": 182,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 183,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 184,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 185,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 186,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 187,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 188,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 189,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 190,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 191,
+    "rtl_cycles": 35851290,
+    "model_cycles": 35851290
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 192,
+    "rtl_cycles": 35889690,
+    "model_cycles": 35889690
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 193,
+    "rtl_cycles": 35889690,
+    "model_cycles": 35889690
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 194,
+    "rtl_cycles": 35889690,
+    "model_cycles": 35889690
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 195,
+    "rtl_cycles": 35889690,
+    "model_cycles": 35889690
+   },
+   {
+    "tokens_fed": 1,
+    "cached_before": 196,
+    "rtl_cycles": 35889690,
+    "model_cycles": 35889690
+   }
+  ],
+  "rtl_cycles": 537961350,
+  "host_candidate_cycles_charged": 24883200
+ },
+ "gemms": 14848,
+ "mismatching": 0,
+ "identical_tokens": true,
+ "text": "Sure, here is the function with added type hints and docstrings:\n\n```python",
+ "speedup_rtl_core": 1.0505822875211883,
+ "speedup_with_host_reads": 0.9872370508732817,
+ "model_vs_rtl_worst_relative_error": 0.0
+}
