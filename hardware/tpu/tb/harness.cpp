@@ -28,6 +28,9 @@
 #ifndef RR
 #define RR 1              // v15+: weight rows per memory beat (a beat is RR*NN bytes, rows in ascending order)
 #endif
+#ifndef TERN
+#define TERN 0            // 1 (v22): weights are 2-bit digits, 4 rows per N-byte beat (linear little-endian packing); header[7] = cmd_unsigned
+#endif
 #ifndef MMAXV
 #define MMAXV 64
 #endif
@@ -64,11 +67,20 @@ int main() {
     }
     d->abuf_we = 0; tick();
     // DRAM: tiles [nt][kt], rows in reverse order, one beat per row
+#if TERN
+    std::vector<uint8_t> dram((size_t)nt * kt * (NN / 4) * NN, 0);
+    for (int j = 0; j < nt; j++) for (int i = 0; i < kt; i++) for (int r = 0; r < NN; r++) for (int c = 0; c < NN; c++) {
+      int kk = i * NN + r, nn = j * NN + c; uint8_t v = (kk < k && nn < n) ? (uint8_t)w[(size_t)kk * n + nn] : 0;
+      size_t idx = (size_t)(j * kt + i) * NN * NN + (size_t)r * NN + c; dram[idx >> 2] |= (uint8_t)((v & 3) << (2 * (idx & 3)));
+    }
+    d->cmd_unsigned = h[7];
+#else
     std::vector<uint8_t> dram((size_t)nt * kt * NN * NN, 0);
     for (int j = 0; j < nt; j++) for (int i = 0; i < kt; i++) for (int r = 0; r < NN; r++) for (int c = 0; c < NN; c++) {
       int kk = i * NN + r, nn = j * NN + c; uint8_t v = (kk < k && nn < n) ? (uint8_t)w[(size_t)kk * n + nn] : 0;
       dram[(((size_t)(j * kt + i) * NN) + (ROWREV ? (NN - 1 - r) : r)) * NN + c] = v;
     }
+#endif
     std::vector<int32_t> out((size_t)ng * m * n, 0); long got = 0, want = (long)m * nt;
     d->cmd_m = m; d->cmd_kt = kt; d->cmd_nt = nt; d->cmd_wbase = 0;
 #if HAS_GROUP

@@ -81,27 +81,45 @@ def build_harness(version: str, n: int, mmax: int, ktmax: int, workdir: Path, ro
         raise RuntimeError("NOT RUN: verilator not available")
     workdir.mkdir(parents=True, exist_ok=True)
     srcs = [str(p) for p in sorted((HW / version).glob("*.v"))]
-    cmd = [vl, "--cc", "--exe", "--build", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--top-module", "tpu_core", f"-GN={n}", f"-GMMAX={mmax}", f"-GKTMAX={ktmax}", *([f"-GR={rows_per_beat}", f"-GHAZARD_CHECK={int(hazard_check)}"] if version == "v15" else []), "-O3",
-           "-CFLAGS", f"-DRR={rows_per_beat} -DNN={n} -DMMAXV={mmax} -DKTMAXV={ktmax} -DROWREV={0 if version != 'v1' else 1} -DHAS_RREADY={1 if version not in ('v1', 'v2') else 0} -DHAS_GROUP={1 if int(version[1:]) >= 9 else 0} -DHAS_COUNTS={1 if int(version[1:]) >= 10 else 0} -O2", "--Mdir", str(workdir / "hobj"), "-o", "harness", *srcs, str(HW / "tb" / "harness.cpp")]
+    cmd = [vl, "--cc", "--exe", "--build", "-Wno-fatal", "-Wno-lint", "-Wno-style", "--top-module", "tpu_core", f"-GN={n}", f"-GMMAX={mmax}", f"-GKTMAX={ktmax}", *([f"-GR={rows_per_beat}"] if version == "v15" else []), *([f"-GHAZARD_CHECK={int(hazard_check)}"] if version in ("v15", TERNARY) else []), "-O3",
+           "-CFLAGS", f"-DRR={rows_per_beat} -DNN={n} -DMMAXV={mmax} -DKTMAXV={ktmax} -DROWREV={0 if version != 'v1' else 1} -DHAS_RREADY={1 if version not in ('v1', 'v2') else 0} -DHAS_GROUP={1 if int(version[1:]) >= 9 else 0} -DHAS_COUNTS={1 if int(version[1:]) >= 10 else 0} -DTERN={1 if version == TERNARY else 0} -O2", "--Mdir", str(workdir / "hobj"), "-o", "harness", *srcs, str(HW / "tb" / "harness.cpp")]
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=workdir, env=toolchain.env())
     if r.returncode:
         raise RuntimeError("verilator harness build failed:\n" + (r.stderr + r.stdout)[-3000:])
     return workdir / "hobj" / "harness"
 
 
+TERNARY = "v22"        # the core whose weights are 2-bit digits
+
+
 class Sim:
     """Persistent simulator process; `gemm(x, w)` computes x[M,K] @ w[K,N] exactly as the RTL does (M chunked to MMAX) and accumulates cycle statistics."""
 
-    def __init__(self, exe: Path, mmax: int, bw: tuple[int, int] = (1, 1), lat: int = 0, n: int = 0):
+    def __init__(self, exe: Path, mmax: int, bw: tuple[int, int] = (1, 1), lat: int = 0, n: int = 0, digits: bool = False):
         self.p = subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.mmax, self.bw, self.lat, self.n = mmax, bw, lat, n
+        self.digits = digits                                    # the core takes 2-bit weight digits (v22)
+        self._unsigned = 0
         self.cycles = 0
         self.abuf_cycles = 0                                    # host activation-buffer fill (one entry per cycle, NOT overlapped with compute): reported separately
         self.macs = 0
         self.calls: list[tuple[int, int, int, int]] = []        # (m, k, n, cycles)
 
     def gemm(self, x: np.ndarray, w: np.ndarray, group_tiles: int = 0) -> np.ndarray:
-        """x[M,K] @ w[K,N] -> int32 [M,N]. With group_tiles > 0 (v9+ only) the core returns one partial sum per group of `group_tiles` K tiles: int32 [groups, M, N]."""
+        """x[M,K] @ w[K,N] -> int32 [M,N]. With group_tiles > 0 (v9+ only) the core returns one partial sum per group of `group_tiles` K tiles: int32 [groups, M, N].
+        On a digit core, ternary weights (all in -1, 0, 1) take one pass; any other int8 matrix is run as four passes over its 2-bit digit planes (three unsigned, the top one signed) and shift-added."""
+        if self.digits and np.abs(w.astype(np.int16)).max(initial=0) > 1:
+            bits = np.ascontiguousarray(w, dtype=np.int8).view(np.uint8)
+            total = 0
+            for plane in range(4):
+                self._unsigned = int(plane < 3)
+                total = total + (self._pass(x, ((bits >> (2 * plane)) & 3).astype(np.int8), group_tiles).astype(np.int64) << (2 * plane))
+            self._unsigned = 0
+            return total.astype(np.int32)
+        self._unsigned = 0
+        return self._pass(x, w, group_tiles)
+
+    def _pass(self, x: np.ndarray, w: np.ndarray, group_tiles: int = 0) -> np.ndarray:
         m, k = x.shape
         n = w.shape[1]
         ng = -(-(-(-k // self.n)) // group_tiles) if group_tiles else 1
@@ -109,7 +127,7 @@ class Sim:
         for m0 in range(0, m, self.mmax):
             xs = np.ascontiguousarray(x[m0:m0 + self.mmax], dtype=np.int8)
             mm = xs.shape[0]
-            hdr = np.array([mm, k, n, self.bw[0], self.bw[1], self.lat, group_tiles, 0], np.int32)
+            hdr = np.array([mm, k, n, self.bw[0], self.bw[1], self.lat, group_tiles, self._unsigned], np.int32)
             self.p.stdin.write(hdr.tobytes() + xs.tobytes() + np.ascontiguousarray(w, dtype=np.int8).tobytes())
             self.p.stdin.flush()
             cyc = int(np.frombuffer(self.p.stdout.read(8), np.int64)[0])

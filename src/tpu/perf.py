@@ -21,7 +21,7 @@ class Core:
     array_lat_extra: int = 0    # 0 for v4/v5/v6 (LAT = 2n); -1 for v3 (LAT = 2n-1)
     bubble: int = 1             # idle cycle at each tile hand-over: 1 for v3-v5, 0 for v6 (swap decided in the cycle of the last weight beat)
     rows_per_beat: int = 1      # v15: weight rows per memory beat; a beat is rows_per_beat * n bytes and bn/bd counts THOSE beats (bd = rows_per_beat * bd0 keeps the byte bandwidth equal)
-    banks: int = 1              # shadow banks per PE: 1 up to v14, 2 for v15
+    banks: int = 1              # shadow banks per PE: 1 up to v14, 2 for v15, 4 for v22 (whose beats carry 4 rows of 2-bit digits: gemm_cycles counts ONE pass)
 
 
 def two_bank_span(c: Core, m: int, tiles: int) -> int:
@@ -34,13 +34,12 @@ def two_bank_span(c: Core, m: int, tiles: int) -> int:
     load = -(-beats_per_tile * c.bd // c.bn)
     first_done = (beats_per_tile - 1) * c.bd // c.bn
     held = max(c.rows_per_beat - 1 + first_done, c.n - 1)
-    done, s_prev, s_prev2 = first_done, first_done + 1, None
-    s0 = s_prev
+    done, swaps = first_done, [first_done + 1]          # swaps of the last `banks` tiles, oldest first
+    s0 = swaps[0]
     for _ in range(1, tiles):
-        done = done + load if s_prev2 is None else max(done + load, s_prev2 + held)
-        s = max(s_prev + max(m, 2), done + 1)
-        s_prev2, s_prev = s_prev, s
-    return s_prev - s0
+        done = done + load if len(swaps) < c.banks else max(done + load, swaps[0] + held)
+        swaps = (swaps + [max(swaps[-1] + max(m, 2), done + 1)])[-c.banks:]
+    return swaps[-1] - s0
 
 
 def core_for(version: str, **kw) -> Core:
@@ -49,26 +48,28 @@ def core_for(version: str, **kw) -> Core:
     v = int(version.lstrip("v"))
     if v < 3:
         raise ValueError("the closed-form model covers v3 onwards")
+    if v == 22:                                         # ternary digit core, based on v15 (not on v17-v21)
+        return Core(array_lat_extra=1, bubble=0, banks=4, rows_per_beat=4, **kw)
     return Core(array_lat_extra=-1 if v == 3 else (3 if v >= 18 else 2 if v == 17 else 1 if v >= 10 else 0), bubble=1 if v <= 5 else 0, banks=2 if v == 15 else 1, **kw)
 
 
 def _two_bank_span_by_beat(c: Core, m: int, tiles: int, beats_per_tile: int) -> int:
     """Same recurrence with the memory port's credit counter: a beat arrives when the accumulated credit (+bn per cycle) reaches bd; a beat that cannot be accepted yet is held and no credit
     accrues while it is held."""
-    credit, t, first_swap, prev, prev2 = 0, 0, 0, None, None
+    credit, t, first_swap = 0, 0, 0
+    swaps: list[int] = []
     for k in range(tiles):
         for g in range(beats_per_tile):
             wait = max(1, -(-(c.bd - credit) // c.bn))
             credit += wait * c.bn - c.bd
             t += wait
-            if prev2 is not None:
-                t = max(t, prev2 + (g + 1) * c.rows_per_beat - 1)
-            # the swap two tiles back, as seen while loading tile k, is that of tile k-2
-        s = t + 1 if prev is None else max(prev + max(m, 2), t + 1)
-        if prev is None:
+            if len(swaps) == c.banks:                                # the swap that last read this bank: tile k - banks
+                t = max(t, swaps[0] + (g + 1) * c.rows_per_beat - 1)
+        s = t + 1 if not swaps else max(swaps[-1] + max(m, 2), t + 1)
+        if not swaps:
             first_swap = s
-        prev2, prev = prev, s
-    return prev - first_swap
+        swaps = (swaps + [s])[-c.banks:]
+    return swaps[-1] - first_swap
 
 
 def gemm_cycles(c: Core, m: int, k: int, n_out: int, cores: int = 1) -> int:
@@ -80,7 +81,7 @@ def gemm_cycles(c: Core, m: int, k: int, n_out: int, cores: int = 1) -> int:
         mm = min(c.mmax, m - m0)
         t = -(-k // c.n) * -(-n_out // c.n)
         beats = -(-(c.n // c.rows_per_beat) * c.bd // c.bn)
-        span = two_bank_span(c, mm, t) if c.banks == 2 else (t - 1) * max(mm, beats, c.n + c.bubble)
+        span = two_bank_span(c, mm, t) if c.banks >= 2 else (t - 1) * max(mm, beats, c.n + c.bubble)
         edge = 1 if (c.lat == 0 and c.bn >= c.bd) else 0
         total += span + mm + beats + c.lat + (2 * c.n + c.array_lat_extra) + 3 + c.bubble + edge
     return total
