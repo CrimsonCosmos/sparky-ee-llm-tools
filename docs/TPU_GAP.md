@@ -45,7 +45,7 @@ Done and measured (RTL, bit-exact): v2 shadow weights, v3 streaming fetch, v4 re
 Scale-out beyond one chip is documented in `docs/TPU_SCALEOUT.md` (measured on 3 and 5 RTL chips, projected beyond).
 Open, in order of expected value:
 1. (done: multi-row weight write, section 5. At N=128 x4 the earlier 1.4-1.7x remains a PROJECTION that has not been re-derived with the v15 schedule.)
-2. Pipelined command queue with a double-buffered activation buffer (task C2): removes about 3 % of per-command overhead and activation-fill cycles at N=16 (1.2-1.3x only at N=128 with thousands of tiny attention GEMMs). Not built; both figures are projections.
+2. (done in RTL, v21, not routed: command queue with a double-buffered activation buffer, `docs/NEXT_C2_QUEUE.md`.) MEASURED 1.002x to 1.023x on decode shapes at N=16 with one array and no memory latency, up to 1.11x with 4 arrays and latency 100; host time between dependent stages is taken as zero. The earlier "about 3 %" was too high except for large batches. N=128 figures (1.04x to 1.64x) remain model projections.
 3. On-chip requantisation/dequantisation and the vector work (SiLU, RMSNorm, softmax) (task C3): **not built, and now the most important gap for an end-to-end claim** (section 8).
 4. SRAM macros in the flow (task B2): the RTL is ready (v14: both buffers behind a synchronous 1w1r RAM, cycle-identical to v10); the macro run itself was not done. The PDK's SRAM macros ship ONE Liberty corner and their read is a half-cycle path, so such a run could not be called 9-corner signed off.
 5. Core sign-off (task B3): the ff hold residue is fixed and all register-to-register paths are clean in 9 corners; 43 input-port hold paths fail at max_ss pending an interface timing specification (`docs/TPU.md`).

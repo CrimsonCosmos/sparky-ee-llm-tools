@@ -1,0 +1,20 @@
+{
+ "model": "smollm2-135m shapes",
+ "N": 16,
+ "batch": 64,
+ "ctx": 1024,
+ "arrays": 1,
+ "mem_latency": 0,
+ "mmax": 64,
+ "ktmax": 96,
+ "host_compute_cycles": 0,
+ "operands": "random int8",
+ "commands": 11731,
+ "results_checked": 23462,
+ "results_mismatching": 0,
+ "cycles_v20": 83077717,
+ "cycles_v21": 81215167,
+ "speedup": 1.0229335242270696,
+ "queued_model_stages": 181,
+ "queued_model_stages_not_exact": 0
+}
